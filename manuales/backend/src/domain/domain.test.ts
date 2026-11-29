@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
-import { SCHEMA_SQL } from '../db/ensureSchema';
+import { SCHEMA_SQL, ensureSchema } from '../db/ensureSchema';
 import { redactUrl } from '../logRedaction';
 import { buildFontCss } from '../routes/public';
 import { referencedImageIds, validateContent } from './content';
@@ -26,6 +26,26 @@ describe('schema', () => {
     for (const stmt of SCHEMA_SQL.split(';').map((s) => s.trim()).filter(Boolean)) {
       expect(stmt).toMatch(/IF NOT EXISTS/);
     }
+  });
+  it('adds original_image_id to existing databases idempotently, without an inline constraint', () => {
+    const sql = strip(SCHEMA_SQL);
+    expect(sql).toContain('ALTER TABLE manual_image ADD COLUMN IF NOT EXISTS original_image_id UUID;');
+    // The ALTER comes after the CREATE TABLE, so a fresh DB and an old one end up with the same column.
+    expect(sql.indexOf('ADD COLUMN IF NOT EXISTS original_image_id')).toBeGreaterThan(
+      sql.indexOf('CREATE TABLE IF NOT EXISTS manual_image'),
+    );
+    // ADD COLUMN IF NOT EXISTS ... REFERENCES can re-add the FK on every start on some Postgres versions.
+    for (const stmt of SCHEMA_SQL.split(';').filter((s) => /ALTER TABLE/.test(s))) expect(stmt).not.toMatch(/REFERENCES/);
+  });
+  it('ensureSchema can run on every start (twice in a row) with the same statements', async () => {
+    const { pool } = await import('../db/pool');
+    const query = pool.query as unknown as ReturnType<typeof vi.fn>;
+    query.mockReset().mockResolvedValue({ rows: [] });
+    await ensureSchema();
+    await ensureSchema();
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls[0][0]).toBe(query.mock.calls[1][0]);
+    expect(query.mock.calls[0][0]).toContain('original_image_id');
   });
 });
 

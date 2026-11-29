@@ -60,6 +60,21 @@ export function presentFont(f: FontRow) {
 export function uiRoutes(deps: AppDeps) {
   const { repo, store, auth } = deps;
 
+  /**
+   * Validates the optional `originalImageId` multipart field of an upload: it must be an image of the SAME
+   * manual. A crop of a crop points at the root original, so re-cropping always starts from the full image.
+   * The original row never becomes publicly reachable through this link: the public route only serves ids
+   * referenced by the current content.
+   */
+  async function resolveOriginal(manualId: string, raw: string | undefined): Promise<string | null> {
+    if (raw === undefined || raw === '') return null;
+    const original = isUuid(raw) ? await repo.getImage(raw) : null;
+    if (!original || original.manual_id !== manualId) {
+      throw new HttpError(400, 'InvalidOriginal', 'originalImageId must be an image of this manual');
+    }
+    return original.original_image_id ?? original.id;
+  }
+
   return async function (app: FastifyInstance): Promise<void> {
     // ── Manuals ────────────────────────────────────────────────────────────
     app.get('/manuals', { onRequest: auth.read }, async () => repo.listManuals());
@@ -107,18 +122,28 @@ export function uiRoutes(deps: AppDeps) {
       if (!(await repo.getManual(manualId))) throw new HttpError(404, 'NotFound', 'Manual not found');
       const upload = await readSingleUpload(request);
       const type = assertImage(upload.data);
+      const originalImageId = await resolveOriginal(manualId, upload.fields.originalImageId);
       const id = randomUUID();
       const filename = `${id}.${type.ext}`;
       await store.write(imagePath(manualId, filename), upload.data);
       try {
-        await repo.addImage({ id, manualId, filename, mime: type.mime, size: upload.data.length });
+        await repo.addImage({ id, manualId, filename, mime: type.mime, size: upload.data.length, originalImageId });
       } catch (err) {
         // Includes the manual being deleted mid-upload (the repo maps that FK violation to a 404): the file
         // just written would otherwise be an orphan, since the manual's image dir is already gone.
         await store.remove(imagePath(manualId, filename)).catch(() => undefined);
         throw err;
       }
-      return reply.code(201).send({ id, url: imageUiUrl(id), mime: type.mime, size: upload.data.length });
+      return reply
+        .code(201)
+        .send({ id, url: imageUiUrl(id), mime: type.mime, size: upload.data.length, originalImageId });
+    });
+
+    // Where to re-crop an image from: its original when it is a crop, itself otherwise.
+    app.get('/images/:id/info', { onRequest: auth.write }, async (request) => {
+      const img = await repo.getImage(uuidParam(request.params, 'id'));
+      if (!img) throw new HttpError(404, 'NotFound', 'Image not found');
+      return { id: img.id, mime: img.mime, size: img.size, originalImageId: img.original_image_id };
     });
 
     app.get('/images/:id', { onRequest: auth.readMedia }, async (request, reply) => {

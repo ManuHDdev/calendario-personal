@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS manual_image (
 
 CREATE INDEX IF NOT EXISTS idx_manual_image_manual ON manual_image (manual_id);
 
+-- Non-destructive crop: a cropped image points at the upload it was cut from, so it can be re-cropped from
+-- the original later. No FK on purpose: ADD COLUMN IF NOT EXISTS with an inline REFERENCES re-adds the
+-- constraint on some Postgres versions even when the column exists; both rows share manual_id (checked by
+-- the upload route) and go away together through the manual's ON DELETE CASCADE.
+ALTER TABLE manual_image ADD COLUMN IF NOT EXISTS original_image_id UUID;
+
 CREATE TABLE IF NOT EXISTS share_link (
   id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   manual_id    UUID NOT NULL REFERENCES manual(id) ON DELETE CASCADE,

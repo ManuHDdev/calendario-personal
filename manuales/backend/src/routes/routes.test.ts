@@ -453,3 +453,69 @@ describe('health', () => {
     expect((await app.inject({ method: 'GET', url: '/manuales/api/health' })).statusCode).toBe(200);
   });
 });
+
+describe('non-destructive crop (original_image_id)', () => {
+  async function uploadCrop(manualId: string, originalImageId: string) {
+    const mp = multipart({ name: 'recorte.png', type: 'image/png', data: PNG }, { originalImageId });
+    return app.inject({ method: 'POST', url: `${UI}/manuals/${manualId}/images`, headers: { ...admin, ...mp.headers }, payload: mp.payload });
+  }
+
+  it('links a crop to its original and reports it via /info', async () => {
+    const { id } = await newManual();
+    const original = (await uploadImage(id)).json() as { id: string; originalImageId: string | null };
+    expect(original.originalImageId).toBeNull();
+    const res = await uploadCrop(id, original.id);
+    expect(res.statusCode).toBe(201);
+    const crop = res.json() as { id: string; originalImageId: string };
+    expect(crop.originalImageId).toBe(original.id);
+    expect(repo.images.get(crop.id)?.original_image_id).toBe(original.id);
+
+    const info = await app.inject({ method: 'GET', url: `${UI}/images/${crop.id}/info`, headers: admin });
+    expect(info.statusCode).toBe(200);
+    expect(info.json()).toMatchObject({ id: crop.id, originalImageId: original.id, mime: 'image/png' });
+    const infoOriginal = await app.inject({ method: 'GET', url: `${UI}/images/${original.id}/info`, headers: admin });
+    expect(infoOriginal.json()).toMatchObject({ originalImageId: null });
+  });
+
+  it('a crop of a crop points at the root original', async () => {
+    const { id } = await newManual();
+    const original = (await uploadImage(id)).json() as { id: string };
+    const first = (await uploadCrop(id, original.id)).json() as { id: string };
+    const second = (await uploadCrop(id, first.id)).json() as { originalImageId: string };
+    expect(second.originalImageId).toBe(original.id);
+  });
+
+  it('rejects an original from another manual, an unknown id or garbage, and leaves no file behind', async () => {
+    const m1 = await newManual('uno');
+    const m2 = await newManual('dos');
+    const foreign = (await uploadImage(m2.id)).json() as { id: string };
+    const filesBefore = store.files.size;
+    for (const bad of [foreign.id, '11111111-1111-4111-8111-111111111111', 'not-a-uuid']) {
+      const res = await uploadCrop(m1.id, bad);
+      expect(res.statusCode).toBe(400);
+    }
+    expect(store.files.size).toBe(filesBefore);
+  });
+
+  it('/info is write-only and 404s unknown images', async () => {
+    const { id } = await newManual();
+    const img = (await uploadImage(id)).json() as { id: string };
+    expect((await app.inject({ method: 'GET', url: `${UI}/images/${img.id}/info`, headers: invitado })).statusCode).toBe(403);
+    expect(
+      (await app.inject({ method: 'GET', url: `${UI}/images/22222222-2222-4222-8222-222222222222/info`, headers: admin })).statusCode,
+    ).toBe(404);
+  });
+
+  it('the public link serves the referenced crop but never its unreferenced original', async () => {
+    const { id } = await newManual();
+    const original = (await uploadImage(id)).json() as { id: string };
+    const crop = (await uploadCrop(id, original.id)).json() as { id: string };
+    await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, headers: admin, payload: { content: docWithImage(crop.id) } });
+    const link = await share(id);
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${link.token}/images/${crop.id}` })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${link.token}/images/${original.id}` })).statusCode).toBe(404);
+    // The public content carries the crop's id only, nothing that names the original.
+    const pub = await app.inject({ method: 'GET', url: `${PUB}/${link.token}` });
+    expect(pub.body).not.toContain(original.id);
+  });
+});

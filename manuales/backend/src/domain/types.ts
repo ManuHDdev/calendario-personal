@@ -24,6 +24,8 @@ export interface ImageRow {
   mime: string;
   size: number;
   created_at: string;
+  /** The upload this image was cropped from (null for an uncropped upload). Same manual by construction. */
+  original_image_id: string | null;
 }
 
 export interface ShareLink {
