@@ -3,7 +3,7 @@ import { pool } from './pool';
 // Idempotent startup schema. `infra/init.sql` only runs when the Postgres volume
 // is created from scratch and the monorepo has no migrations, so the same
 // statements run here on every start. Keep this identical to infra/init.sql
-// (ensureSchema.test.ts compares them).
+// (the "schema" test in domain/domain.test.ts compares them).
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS manual (
   id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
