@@ -1,0 +1,208 @@
+import type { Pool } from 'pg';
+import { EMPTY_DOC } from '../domain/content';
+import type { DocNode, FontRow, ImageRow, Manual, ManualSummary, ShareLink } from '../domain/types';
+import { HttpError } from '../errors';
+
+export interface NewImage {
+  id: string;
+  manualId: string;
+  filename: string;
+  mime: string;
+  size: number;
+}
+
+export interface NewFont {
+  id: string;
+  family: string;
+  weight: number;
+  style: FontRow['style'];
+  format: FontRow['format'];
+  filename: string;
+  size: number;
+}
+
+/** Persistence port. `PgManualRepository` in production, an in-memory fake in tests. */
+export interface ManualRepository {
+  listManuals(): Promise<ManualSummary[]>;
+  getManual(id: string): Promise<Manual | null>;
+  createManual(title: string): Promise<Manual>;
+  updateManual(id: string, patch: { title?: string; content?: DocNode }): Promise<Manual | null>;
+  deleteManual(id: string): Promise<boolean>;
+
+  addImage(img: NewImage): Promise<ImageRow>;
+  getImage(id: string): Promise<ImageRow | null>;
+
+  createShareLink(input: { manualId: string; tokenHash: string; label: string }): Promise<ShareLink>;
+  listShareLinks(manualId: string): Promise<ShareLink[]>;
+  findShareLinkByHash(tokenHash: string): Promise<ShareLink | null>;
+  /** Sets revoked_at once. Returns the link (already revoked or not) or null when it does not exist. */
+  revokeShareLink(id: string): Promise<ShareLink | null>;
+  touchShareLink(id: string): Promise<void>;
+
+  listFonts(): Promise<FontRow[]>;
+  getFont(id: string): Promise<FontRow | null>;
+  /** Throws a 409 HttpError when (family, weight, style) already exists. */
+  addFont(font: NewFont): Promise<FontRow>;
+  deleteFont(id: string): Promise<FontRow | null>;
+}
+
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
+const isoOrNull = (v: unknown): string | null => (v == null ? null : iso(v));
+
+function toSummary(r: Record<string, unknown>): ManualSummary {
+  return { id: String(r.id), title: String(r.title), created_at: iso(r.created_at), updated_at: iso(r.updated_at) };
+}
+function toManual(r: Record<string, unknown>): Manual {
+  return { ...toSummary(r), content: (r.content as DocNode) ?? EMPTY_DOC };
+}
+function toImage(r: Record<string, unknown>): ImageRow {
+  return {
+    id: String(r.id),
+    manual_id: String(r.manual_id),
+    filename: String(r.filename),
+    mime: String(r.mime),
+    size: Number(r.size),
+    created_at: iso(r.created_at),
+  };
+}
+function toLink(r: Record<string, unknown>): ShareLink {
+  return {
+    id: String(r.id),
+    manual_id: String(r.manual_id),
+    token_hash: String(r.token_hash),
+    label: String(r.label),
+    created_at: iso(r.created_at),
+    revoked_at: isoOrNull(r.revoked_at),
+    last_used_at: isoOrNull(r.last_used_at),
+  };
+}
+function toFont(r: Record<string, unknown>): FontRow {
+  return {
+    id: String(r.id),
+    family: String(r.family),
+    weight: Number(r.weight),
+    style: r.style as FontRow['style'],
+    format: r.format as FontRow['format'],
+    filename: String(r.filename),
+    size: Number(r.size),
+    created_at: iso(r.created_at),
+  };
+}
+
+export class PgManualRepository implements ManualRepository {
+  constructor(private readonly pool: Pool) {}
+
+  async listManuals() {
+    const { rows } = await this.pool.query(
+      'SELECT id, title, created_at, updated_at FROM manual ORDER BY updated_at DESC',
+    );
+    return rows.map(toSummary);
+  }
+
+  async getManual(id: string) {
+    const { rows } = await this.pool.query('SELECT * FROM manual WHERE id = $1', [id]);
+    return rows[0] ? toManual(rows[0]) : null;
+  }
+
+  async createManual(title: string) {
+    const { rows } = await this.pool.query('INSERT INTO manual (title, content) VALUES ($1, $2) RETURNING *', [
+      title,
+      JSON.stringify(EMPTY_DOC),
+    ]);
+    return toManual(rows[0]);
+  }
+
+  async updateManual(id: string, patch: { title?: string; content?: DocNode }) {
+    const { rows } = await this.pool.query(
+      `UPDATE manual SET
+         title = COALESCE($2, title),
+         content = COALESCE($3::jsonb, content),
+         updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [id, patch.title ?? null, patch.content ? JSON.stringify(patch.content) : null],
+    );
+    return rows[0] ? toManual(rows[0]) : null;
+  }
+
+  async deleteManual(id: string) {
+    const r = await this.pool.query('DELETE FROM manual WHERE id = $1', [id]);
+    return (r.rowCount ?? 0) > 0;
+  }
+
+  async addImage(img: NewImage) {
+    const { rows } = await this.pool.query(
+      'INSERT INTO manual_image (id, manual_id, filename, mime, size) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [img.id, img.manualId, img.filename, img.mime, img.size],
+    );
+    return toImage(rows[0]);
+  }
+
+  async getImage(id: string) {
+    const { rows } = await this.pool.query('SELECT * FROM manual_image WHERE id = $1', [id]);
+    return rows[0] ? toImage(rows[0]) : null;
+  }
+
+  async createShareLink(input: { manualId: string; tokenHash: string; label: string }) {
+    const { rows } = await this.pool.query(
+      'INSERT INTO share_link (manual_id, token_hash, label) VALUES ($1, $2, $3) RETURNING *',
+      [input.manualId, input.tokenHash, input.label],
+    );
+    return toLink(rows[0]);
+  }
+
+  async listShareLinks(manualId: string) {
+    const { rows } = await this.pool.query(
+      'SELECT * FROM share_link WHERE manual_id = $1 ORDER BY created_at DESC',
+      [manualId],
+    );
+    return rows.map(toLink);
+  }
+
+  async findShareLinkByHash(tokenHash: string) {
+    const { rows } = await this.pool.query('SELECT * FROM share_link WHERE token_hash = $1', [tokenHash]);
+    return rows[0] ? toLink(rows[0]) : null;
+  }
+
+  async revokeShareLink(id: string) {
+    const { rows } = await this.pool.query(
+      'UPDATE share_link SET revoked_at = COALESCE(revoked_at, NOW()) WHERE id = $1 RETURNING *',
+      [id],
+    );
+    return rows[0] ? toLink(rows[0]) : null;
+  }
+
+  async touchShareLink(id: string) {
+    await this.pool.query('UPDATE share_link SET last_used_at = NOW() WHERE id = $1', [id]);
+  }
+
+  async listFonts() {
+    const { rows } = await this.pool.query('SELECT * FROM font ORDER BY family, weight, style');
+    return rows.map(toFont);
+  }
+
+  async getFont(id: string) {
+    const { rows } = await this.pool.query('SELECT * FROM font WHERE id = $1', [id]);
+    return rows[0] ? toFont(rows[0]) : null;
+  }
+
+  async addFont(f: NewFont) {
+    try {
+      const { rows } = await this.pool.query(
+        `INSERT INTO font (id, family, weight, style, format, filename, size)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        [f.id, f.family, f.weight, f.style, f.format, f.filename, f.size],
+      );
+      return toFont(rows[0]);
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') {
+        throw new HttpError(409, 'FontExists', 'A font with that name, weight and style already exists');
+      }
+      throw err;
+    }
+  }
+
+  async deleteFont(id: string) {
+    const { rows } = await this.pool.query('DELETE FROM font WHERE id = $1 RETURNING *', [id]);
+    return rows[0] ? toFont(rows[0]) : null;
+  }
+}
