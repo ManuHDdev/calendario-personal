@@ -1,8 +1,10 @@
 import type { Extensions } from '@tiptap/core';
 import Image from '@tiptap/extension-image';
+import Link from '@tiptap/extension-link';
 import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import StarterKit from '@tiptap/starter-kit';
+import { LINK_REL, LINK_TARGET, toSafeHref } from './links';
 import { SafeColor, SafeFontFamily, SafeFontSize } from './textStyle';
 
 export type ImageSrcResolver = (imageId: string) => string;
@@ -44,16 +46,46 @@ export const ManualImage = Image.extend<ManualImageOptions & Record<string, unkn
 });
 
 /**
+ * Links, hardened for a public page: every href (typed, autolinked, pasted, parsed from pasted HTML, or
+ * loaded from storage) must pass the http/https/mailto/tel allowlist in links.ts — the same one the backend
+ * enforces on save. rel/target/class/title are never read from pasted HTML: every link renders as a new-tab
+ * `noopener noreferrer nofollow` link, matching what the backend stores.
+ */
+export const SafeLink = Link.extend({
+  addAttributes() {
+    return {
+      href: { default: null, parseHTML: (el: HTMLElement) => toSafeHref(el.getAttribute('href')) },
+      // Rendered from constants, not from the stored attrs, so even content that skipped the backend check
+      // (or predates it) cannot open a link in the same tab or without noopener.
+      target: { default: LINK_TARGET, parseHTML: () => LINK_TARGET, renderHTML: () => ({ target: LINK_TARGET }) },
+      rel: { default: LINK_REL, parseHTML: () => LINK_REL, renderHTML: () => ({ rel: LINK_REL }) },
+      class: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
+      title: { default: null, parseHTML: () => null, renderHTML: () => ({}) },
+    };
+  },
+}).configure({
+  // In the editor a click must not navigate (the link popover offers "Abrir"); in the read-only viewer the
+  // plugin steps aside and the browser follows the <a target="_blank"> natively.
+  openOnClick: false,
+  autolink: true,
+  linkOnPaste: true,
+  defaultProtocol: 'https',
+  isAllowedUri: (url) => toSafeHref(url) !== null,
+  HTMLAttributes: { target: LINK_TARGET, rel: LINK_REL, class: null },
+});
+
+/**
  * The single extension list shared by the editor and the read-only viewer. The node/mark types it produces
  * MUST match ALLOWED_NODES/ALLOWED_MARKS in backend/src/domain/content.ts.
  */
 export function buildExtensions(opts: { resolveImageSrc: ImageSrcResolver; editable: boolean }): Extensions {
   return [
     StarterKit.configure({
-      // No links in v1: they are the classic XSS vector (javascript:) and not needed for manuals yet.
+      // Replaced by SafeLink below (allowlisted hrefs only).
       link: false,
       heading: { levels: [1, 2, 3] },
     }),
+    SafeLink,
     TextStyle,
     SafeFontFamily,
     SafeFontSize,

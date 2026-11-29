@@ -519,3 +519,33 @@ describe('non-destructive crop (original_image_id)', () => {
     expect(pub.body).not.toContain(original.id);
   });
 });
+
+describe('links in content', () => {
+  const linkDoc = (href: string, extra: Record<string, unknown> = {}) => ({
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'web', marks: [{ type: 'link', attrs: { href, ...extra } }] }] }],
+  });
+
+  it('refuses to save a javascript: link (400) and leaves the stored content untouched', async () => {
+    const { id } = await newManual();
+    const res = await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, headers: admin, payload: { content: linkDoc('javascript:alert(document.cookie)') } });
+    expect(res.statusCode).toBe(400);
+    expect(JSON.stringify(repo.manuals.get(id)?.content)).not.toContain('javascript');
+  });
+
+  it('stores a safe link with pinned rel/target and serves exactly that to the public viewer', async () => {
+    const { id } = await newManual();
+    const res = await app.inject({
+      method: 'PUT',
+      url: `${UI}/manuals/${id}`,
+      headers: admin,
+      payload: { content: linkDoc('https://example.com/guia', { rel: 'opener', target: '_top', class: 'x' }) },
+    });
+    expect(res.statusCode).toBe(200);
+    const link = await share(id);
+    const pub = (await app.inject({ method: 'GET', url: `${PUB}/${link.token}` })).json() as { content: { content: { content: { marks: unknown[] }[] }[] } };
+    expect(pub.content.content[0].content[0].marks).toEqual([
+      { type: 'link', attrs: { href: 'https://example.com/guia', target: '_blank', rel: 'noopener noreferrer nofollow', class: null, title: null } },
+    ]);
+  });
+});

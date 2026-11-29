@@ -1,4 +1,5 @@
 import { HttpError } from '../errors';
+import { LINK_REL, LINK_TARGET, isAllowedHref } from './links';
 import type { DocNode } from './types';
 
 /**
@@ -22,7 +23,7 @@ export const ALLOWED_NODES = new Set([
   'image',
 ]);
 
-export const ALLOWED_MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'textStyle']);
+export const ALLOWED_MARKS = new Set(['bold', 'italic', 'underline', 'strike', 'code', 'textStyle', 'link']);
 
 /** Serialized content budget. Images are stored as references, so text alone never gets near this. */
 export const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
@@ -38,6 +39,18 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 
 function bad(message: string): never {
   throw new HttpError(400, 'InvalidContent', message);
+}
+
+/**
+ * Link marks: the href must pass the allowlist (http/https/mailto/tel, see links.ts) or the whole save is
+ * rejected, like any other invalid content. The other attrs are not trusted either: they are overwritten
+ * with the fixed values the viewer renders (new tab, noopener/noreferrer/nofollow, no class, no title), so
+ * nothing from a crafted request reaches the public page's <a> except a vetted href.
+ */
+function checkLink(mark: Record<string, unknown>): void {
+  const href = (mark.attrs as Record<string, unknown> | undefined | null)?.href;
+  if (!isAllowedHref(href)) bad('Links must be http(s), mailto or tel URLs (max 2048 characters)');
+  mark.attrs = { href, target: LINK_TARGET, rel: LINK_REL, class: null, title: null };
 }
 
 function checkNode(node: unknown, depth: number): void {
@@ -58,6 +71,7 @@ function checkNode(node: unknown, depth: number): void {
         bad(`Unsupported mark: ${isPlainObject(m) ? String(m.type) : typeof m}`);
       }
       if (m.attrs !== undefined && m.attrs !== null && !isPlainObject(m.attrs)) bad('Mark attrs must be an object');
+      if (m.type === 'link') checkLink(m);
     }
   }
   if (content !== undefined) {

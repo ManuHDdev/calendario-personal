@@ -2,6 +2,8 @@ import type { Editor } from '@tiptap/react';
 import { useEditorState } from '@tiptap/react';
 import { useEffect, useRef, useState } from 'react';
 import type { FontOption } from './fonts';
+import { currentLinkHref } from './linkCommands';
+import { LinkBubble, LinkEditor } from './LinkPopover';
 import {
   DEFAULT_FONT_SIZE_PT,
   FONT_SIZE_PRESETS,
@@ -71,6 +73,7 @@ export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, upl
         canUndo: e.can().undo(),
         canRedo: e.can().redo(),
         imageSelected: e.isActive('image'),
+        linkHref: currentLinkHref(e),
       };
     },
   });
@@ -82,6 +85,20 @@ export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, upl
     setSizeInvalid(false);
   }, [s.fontSizePt]);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [linkEditing, setLinkEditing] = useState(false);
+
+  // Ctrl/Cmd+K while typing in the manual opens the link box (and keeps the browser's own shortcut away).
+  useEffect(() => {
+    const dom = editor.view.dom;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setLinkEditing(true);
+      }
+    };
+    dom.addEventListener('keydown', onKey);
+    return () => dom.removeEventListener('keydown', onKey);
+  }, [editor]);
 
   const chain = () => editor.chain().focus();
 
@@ -192,6 +209,7 @@ export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, upl
         <Btn label="Cursiva (Ctrl+I)" active={s.italic} onClick={() => chain().toggleItalic().run()}><i>K</i></Btn>
         <Btn label="Subrayado (Ctrl+U)" active={s.underline} onClick={() => chain().toggleUnderline().run()}><u>S</u></Btn>
         <Btn label="Tachado" active={s.strike} onClick={() => chain().toggleStrike().run()}><s>abc</s></Btn>
+        <Btn label="Enlace (Ctrl+K)" active={!!s.linkHref} onClick={() => setLinkEditing(true)}>🔗</Btn>
         <label className="tb-color" title="Color del texto">
           <span style={{ borderBottomColor: s.color }}>A</span>
           <input
@@ -244,6 +262,12 @@ export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, upl
         />
         <Btn label="Borrar formato" onClick={() => chain().unsetAllMarks().clearNodes().run()}>⌫</Btn>
       </div>
+
+      {linkEditing ? (
+        <LinkEditor editor={editor} href={s.linkHref} onClose={() => setLinkEditing(false)} />
+      ) : (
+        s.linkHref && <LinkBubble editor={editor} href={s.linkHref} onEdit={() => setLinkEditing(true)} />
+      )}
     </div>
   );
 }
