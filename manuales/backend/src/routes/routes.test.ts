@@ -310,6 +310,27 @@ describe('share link lifecycle', () => {
     expect((await app.inject({ method: 'GET', url: `${PUB}/${good.token}` })).statusCode).toBe(429);
   });
 
+  it('keys the limiters on the real client IP, not a spoofed X-Forwarded-For', async () => {
+    await app.close();
+    await build({ max: 1000, windowMs: 60_000, maxFailures: 3, failureWindowMs: 60_000 });
+    const { id } = await newManual();
+    const good = await share(id);
+    // Outer nginx appends the real client, the inner (Docker) nginx appends the outer hop.
+    const via = (client: string, spoofed: string) => ({
+      remoteAddress: '172.18.0.3',
+      headers: { 'x-forwarded-for': `${spoofed}, ${client}, 172.18.0.2` },
+    });
+    for (let i = 0; i < 3; i++) {
+      await app.inject({ method: 'GET', url: `${PUB}/${'B'.repeat(43)}`, ...via('203.0.113.7', `10.0.0.${i}`) });
+    }
+    // Rotating the spoofed leftmost entry does not evade the block...
+    const attacker = await app.inject({ method: 'GET', url: `${PUB}/${good.token}`, ...via('203.0.113.7', '198.51.100.99') });
+    expect(attacker.statusCode).toBe(429);
+    // ...and naming someone else's IP in the header does not lock them out.
+    const victim = await app.inject({ method: 'GET', url: `${PUB}/${good.token}`, ...via('198.51.100.99', '203.0.113.7') });
+    expect(victim.statusCode).toBe(200);
+  });
+
   it('revoking an unknown link is 404', async () => {
     const res = await app.inject({ method: 'DELETE', url: `${UI}/share-links/00000000-0000-4000-8000-000000000000`, headers: admin });
     expect(res.statusCode).toBe(404);

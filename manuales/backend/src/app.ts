@@ -30,7 +30,10 @@ export async function buildApp(deps: AppDeps, options: BuildOptions = {}): Promi
           },
         }
       : false,
-    trustProxy: true,
+    // Only private/loopback hops (the nginx containers) are trusted. proxy-addr walks X-Forwarded-For
+    // right-to-left and stops at the first public address, so a client-supplied XFF cannot pick request.ip
+    // (which keys the /public rate limiters).
+    trustProxy: 'loopback, linklocal, uniquelocal',
     // Manual content is TipTap JSON (images are references, not inline data): 3 MB leaves room over the
     // 2 MB content limit enforced in domain/content.ts.
     bodyLimit: 3 * 1024 * 1024,
