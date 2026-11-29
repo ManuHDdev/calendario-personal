@@ -19,7 +19,7 @@ describe('createSaver', () => {
     expect(save).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1000);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(save).toHaveBeenCalledWith(3);
+    expect(save).toHaveBeenCalledWith(3, {});
     expect(statuses[statuses.length - 1]).toBe('saved');
   });
 
@@ -27,7 +27,7 @@ describe('createSaver', () => {
     const { saver, save } = setup();
     saver.schedule(7);
     await saver.flush();
-    expect(save).toHaveBeenCalledWith(7);
+    expect(save).toHaveBeenCalledWith(7, {});
     await vi.advanceTimersByTimeAsync(2000);
     expect(save).toHaveBeenCalledTimes(1);
   });
@@ -48,7 +48,7 @@ describe('createSaver', () => {
     release();
     await flushing;
     expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith(2);
+    expect(save).toHaveBeenLastCalledWith(2, {});
   });
 
   it('keeps a failed payload and retries it on flush', async () => {
@@ -60,7 +60,7 @@ describe('createSaver', () => {
     expect(saver.hasPending()).toBe(true);
     await saver.flush();
     expect(save).toHaveBeenCalledTimes(2);
-    expect(save).toHaveBeenLastCalledWith(5);
+    expect(save).toHaveBeenLastCalledWith(5, {});
     expect(statuses[statuses.length - 1]).toBe('saved');
     expect(saver.hasPending()).toBe(false);
   });
@@ -89,6 +89,16 @@ describe('createSaver', () => {
   });
 });
 
+describe('flush on page unload', () => {
+  it('starts the keepalive save synchronously and passes the option through', () => {
+    const { saver, save } = setup();
+    saver.schedule(9);
+    void saver.flush({ keepalive: true });
+    // No await: a beforeunload handler gets no second chance.
+    expect(save).toHaveBeenCalledWith(9, { keepalive: true });
+  });
+});
+
 describe('versionedSave', () => {
   it('sends the updated_at returned by the previous save as the next base', async () => {
     const send = vi
@@ -99,8 +109,8 @@ describe('versionedSave', () => {
     const v = versionedSave<string>('v1', send, onSaved);
     await v.save('a');
     await v.save('b');
-    expect(send).toHaveBeenNthCalledWith(1, 'a', 'v1');
-    expect(send).toHaveBeenNthCalledWith(2, 'b', 'v2');
+    expect(send).toHaveBeenNthCalledWith(1, 'a', 'v1', {});
+    expect(send).toHaveBeenNthCalledWith(2, 'b', 'v2', {});
     expect(onSaved).toHaveBeenLastCalledWith('v3');
     expect(v.current()).toBe('v3');
   });
@@ -110,6 +120,6 @@ describe('versionedSave', () => {
     const v = versionedSave<string>('v1', send);
     await expect(v.save('a')).rejects.toThrow('offline');
     await v.save('a');
-    expect(send).toHaveBeenLastCalledWith('a', 'v1');
+    expect(send).toHaveBeenLastCalledWith('a', 'v1', {});
   });
 });

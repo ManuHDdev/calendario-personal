@@ -1,5 +1,10 @@
 export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
 
+export interface SaveOptions {
+  /** The page is being closed: the request must survive the unload (fetch keepalive). */
+  keepalive?: boolean;
+}
+
 /**
  * Debounced, serialized autosave. Only the latest payload is ever sent; a change made while a save is in
  * flight is queued and sent right after, so two saves never race and an older one can never land last.
@@ -8,7 +13,7 @@ export type SaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conf
  * sent, the status stays 'conflict' and the payload is kept so `hasPending()` still reports unsaved changes.
  */
 export function createSaver<T>(opts: {
-  save: (payload: T) => Promise<void>;
+  save: (payload: T, options: SaveOptions) => Promise<void>;
   delayMs: number;
   onStatus: (status: SaveStatus, error?: string) => void;
   isFatal?: (err: unknown) => boolean;
@@ -18,7 +23,7 @@ export function createSaver<T>(opts: {
   let inFlight: Promise<void> | null = null;
   let stopped = false;
 
-  async function run(): Promise<void> {
+  async function run(options: SaveOptions = {}): Promise<void> {
     if (timer) {
       clearTimeout(timer);
       timer = null;
@@ -26,7 +31,7 @@ export function createSaver<T>(opts: {
     if (stopped) return;
     if (inFlight) {
       await inFlight;
-      if (pending !== null && !inFlight) return run();
+      if (pending !== null && !inFlight) return run(options);
       return;
     }
     if (pending === null) return;
@@ -35,7 +40,7 @@ export function createSaver<T>(opts: {
     opts.onStatus('saving');
     inFlight = (async () => {
       try {
-        await opts.save(payload);
+        await opts.save(payload, options);
         opts.onStatus(pending === null ? 'saved' : 'dirty');
       } catch (err) {
         // Keep it unless something newer superseded it.
@@ -61,8 +66,11 @@ export function createSaver<T>(opts: {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void run(), opts.delayMs);
     },
-    /** Saves now (if anything is pending) and resolves when done. */
-    flush: () => run(),
+    /**
+     * Saves now (if anything is pending) and resolves when done. When nothing is in flight the request is
+     * started synchronously, which is what a beforeunload handler needs.
+     */
+    flush: (options?: SaveOptions) => run(options),
     hasPending: () => pending !== null || inFlight !== null,
     isStopped: () => stopped,
     cancel() {
@@ -78,13 +86,13 @@ export function createSaver<T>(opts: {
  */
 export function versionedSave<P>(
   initialUpdatedAt: string,
-  send: (payload: P, baseUpdatedAt: string) => Promise<{ updated_at: string }>,
+  send: (payload: P, baseUpdatedAt: string, options: SaveOptions) => Promise<{ updated_at: string }>,
   onSaved?: (updatedAt: string) => void,
 ) {
   let base = initialUpdatedAt;
   return {
-    save: async (payload: P) => {
-      const r = await send(payload, base);
+    save: async (payload: P, options: SaveOptions = {}) => {
+      const r = await send(payload, base, options);
       base = r.updated_at;
       onSaved?.(base);
     },

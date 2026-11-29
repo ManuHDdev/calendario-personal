@@ -92,7 +92,7 @@ function Editor({ manual }: { manual: Manual }) {
     // (another tab or device saved in between) is refused with 409 instead of overwriting it.
     const versioned = versionedSave<{ title: string; content?: JSONContent }>(
       manual.updated_at,
-      (p, baseUpdatedAt) => saveManual(manual.id, { ...p, baseUpdatedAt }),
+      (p, baseUpdatedAt, options) => saveManual(manual.id, { ...p, baseUpdatedAt }, options),
       setUpdatedAt,
     );
     return createSaver<{ title: string; content?: JSONContent }>({
@@ -181,7 +181,9 @@ function Editor({ manual }: { manual: Manual }) {
     };
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       if (saver.hasPending()) {
-        void saver.flush();
+        // keepalive: the PUT survives the tab closing (if the content fits the browser's 64 KiB limit).
+        // The prompt stays anyway: a large save, or one queued behind a save in flight, may still be lost.
+        void saver.flush({ keepalive: true });
         e.preventDefault();
       }
     };

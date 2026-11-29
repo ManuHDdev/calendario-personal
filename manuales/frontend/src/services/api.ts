@@ -31,13 +31,43 @@ async function toError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, msg);
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = await freshToken();
+/** Browsers cap the total body of in-flight keepalive requests at 64 KiB; stay under it with some margin. */
+export const KEEPALIVE_MAX_BYTES = 60 * 1024;
+
+function currentToken(): string {
+  if (!keycloak.token) throw new ApiError(401, 'Sesión no válida');
+  return keycloak.token;
+}
+
+/**
+ * fetch with `keepalive` so the request survives the page being closed. Bodies over the keepalive limit,
+ * or a browser that refuses the keepalive request (quota already used), fall back to a plain fetch, which
+ * may be cancelled by the unload: that is why the editor still shows the "leave page?" prompt.
+ */
+function sendKeepalive(url: string, init: RequestInit): Promise<Response> {
+  const size = typeof init.body === 'string' ? new Blob([init.body]).size : Infinity;
+  if (size > KEEPALIVE_MAX_BYTES) return fetch(url, init);
+  try {
+    return fetch(url, { ...init, keepalive: true }).catch((err: unknown) => {
+      if (err instanceof TypeError) return fetch(url, init);
+      throw err;
+    });
+  } catch (err) {
+    if (err instanceof TypeError) return fetch(url, init);
+    throw err;
+  }
+}
+
+async function request<T>(path: string, init: RequestInit = {}, opts: { keepalive?: boolean } = {}): Promise<T> {
+  // On page unload nothing may be awaited before fetch() is called, so the keepalive path uses the current
+  // token instead of refreshing it first.
+  const token = opts.keepalive ? currentToken() : await freshToken();
   const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
   const isForm = init.body instanceof FormData;
   // Only declare JSON when there is a JSON body: Fastify rejects an empty JSON body.
   if (init.body && !isForm) headers['Content-Type'] = 'application/json';
-  const res = await fetch(`${BASE}${path}`, { ...init, headers });
+  const url = `${BASE}${path}`;
+  const res = await (opts.keepalive ? sendKeepalive(url, { ...init, headers }) : fetch(url, { ...init, headers }));
   if (!res.ok) throw await toError(res);
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -53,11 +83,16 @@ export const getManual = (id: string) => request<Manual>(`/manuals/${id}`);
 export const createManual = (title: string) =>
   request<Manual>('/manuals', { method: 'POST', body: JSON.stringify({ title }) });
 /** `baseUpdatedAt` is the updated_at this client last saw: a stale one makes the server answer 409. */
-export const saveManual = (id: string, patch: { title?: string; content?: unknown; baseUpdatedAt?: string }) =>
-  request<{ id: string; title: string; updated_at: string }>(`/manuals/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(patch),
-  });
+export const saveManual = (
+  id: string,
+  patch: { title?: string; content?: unknown; baseUpdatedAt?: string },
+  opts: { keepalive?: boolean } = {},
+) =>
+  request<{ id: string; title: string; updated_at: string }>(
+    `/manuals/${id}`,
+    { method: 'PUT', body: JSON.stringify(patch) },
+    opts,
+  );
 export const deleteManual = (id: string) => request<void>(`/manuals/${id}`, { method: 'DELETE' });
 
 export function uploadImage(manualId: string, file: File) {
