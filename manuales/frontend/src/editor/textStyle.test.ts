@@ -63,6 +63,23 @@ describe('sanitizers (stored content is rendered on the public page)', () => {
     expect(cssFamily('Lato')).toBe('Lato');
     expect(cssFamily('Mi Fuente')).toBe('"Mi Fuente"');
   });
+  it('quotes families that are not valid CSS identifiers or that are CSS keywords', () => {
+    expect(cssFamily('2Peas')).toBe('"2Peas"');
+    expect(cssFamily('-2x')).toBe('"-2x"');
+    expect(cssFamily('Ñandú')).toBe('"Ñandú"');
+    expect(cssFamily('serif')).toBe('"serif"');
+    expect(cssFamily('Inherit')).toBe('"Inherit"');
+    expect(cssFamily('Open_Sans-2')).toBe('Open_Sans-2');
+    // The resulting stack is still accepted by the content sanitizer.
+    expect(safeFontFamily(`${cssFamily('2Peas')}, sans-serif`)).toBe('"2Peas", sans-serif');
+  });
+  it('the font picker value for a digit-leading family parses as a real font-family', () => {
+    const [opt] = customFontOptions([{ family: '2Peas' }]);
+    expect(opt.value).toBe('"2Peas", sans-serif');
+    const el = document.createElement('span');
+    el.style.fontFamily = opt.value;
+    expect(el.style.fontFamily).not.toBe('');
+  });
 });
 
 describe('font picker helpers', () => {

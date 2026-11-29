@@ -53,8 +53,19 @@ export const safeFontFamily = (v: unknown): string | null =>
 const COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 export const safeColor = (v: unknown): string | null => (typeof v === 'string' && COLOR_RE.test(v) ? v : null);
 
-/** Quotes a family name for CSS when it contains spaces (uploaded fonts like "Mi Fuente"). */
-export const cssFamily = (family: string) => (/^[\w-]+$/.test(family) ? family : `"${family}"`);
+// An unquoted family must be a valid CSS identifier: it cannot start with a digit (`2Peas`) or with a
+// hyphen followed by a digit, and it must not be a generic family or CSS-wide keyword, which would change
+// its meaning (an uploaded font called "serif" must not turn into the generic serif).
+const PLAIN_IDENT_RE = /^(?:[A-Za-z_]|-[A-Za-z_])[\w-]*$/;
+const RESERVED = new Set([
+  'serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif',
+  'ui-monospace', 'ui-rounded', 'math', 'emoji', 'fangsong', 'inherit', 'initial', 'unset', 'revert',
+  'revert-layer', 'default',
+]);
+
+/** Quotes a family name for CSS unless it is a plain identifier ("Mi Fuente", "2Peas" get quoted). */
+export const cssFamily = (family: string) =>
+  PLAIN_IDENT_RE.test(family) && !RESERVED.has(family.toLowerCase()) ? family : `"${family}"`;
 
 function styleAttr(name: string, cssProp: string, sanitize: (v: unknown) => string | null) {
   return {
