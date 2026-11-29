@@ -209,6 +209,15 @@
       "icon": "<path d=\"M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4 6.8 19.2l1-5.9L3.5 9.2l5.9-.8z\" stroke-linejoin=\"round\"/>"
     },
     {
+      "id": "manuales",
+      "name": "Manuales",
+      "path": "/manuales/",
+      "devUrl": "http://localhost:5196/manuales/",
+      "color": "#0f766e",
+      "roles": ["admin", "manuales_admin", "manuales_invitado"],
+      "icon": "<path d=\"M2 5.5A1.5 1.5 0 0 1 3.5 4H9a3 3 0 0 1 3 3v13a2 2 0 0 0-2-2H3.5A1.5 1.5 0 0 1 2 16.5z\"/><path d=\"M22 5.5A1.5 1.5 0 0 0 20.5 4H15a3 3 0 0 0-3 3v13a2 2 0 0 1 2-2h6.5a1.5 1.5 0 0 0 1.5-1.5z\"/>"
+    },
+    {
       "id": "simuladores",
       "name": "Simuladores",
       "path": "/simuladores/",

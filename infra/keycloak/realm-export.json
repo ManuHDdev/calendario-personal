@@ -136,6 +136,20 @@
         "composite": false,
         "clientRole": false,
         "containerId": "calendario"
+      },
+      {
+        "name": "manuales_admin",
+        "description": "Administrador de Manuales — crear, editar y compartir manuales, subir imágenes y fuentes",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
+      },
+      {
+        "name": "manuales_invitado",
+        "description": "Invitado de Manuales — solo lectura de los manuales",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
       }
     ],
     "client": {
@@ -168,7 +182,8 @@
         "http://localhost:5181/*",
         "http://localhost:5182/*",
         "http://localhost:5183/*",
-        "http://localhost:5184/*"
+        "http://localhost:5184/*",
+        "http://localhost:5196/*"
       ],
       "webOrigins": [
         "http://localhost:4200",
@@ -183,12 +198,13 @@
         "http://localhost:5181",
         "http://localhost:5182",
         "http://localhost:5183",
-        "http://localhost:5184"
+        "http://localhost:5184",
+        "http://localhost:5196"
       ],
       "rootUrl": "http://localhost:4200",
       "baseUrl": "http://localhost:4200",
       "attributes": {
-        "post.logout.redirect.uris": "http://localhost:4200/*##http://localhost:5173/*##http://localhost:5174/*##http://localhost:5175/*##http://localhost:5176/*##http://localhost:5177/*##http://localhost:5178/*##http://localhost:5179/*##http://localhost:5180/*##http://localhost:5181/*##http://localhost:5182/*##http://localhost:5183/*##http://localhost:5184/*",
+        "post.logout.redirect.uris": "http://localhost:4200/*##http://localhost:5173/*##http://localhost:5174/*##http://localhost:5175/*##http://localhost:5176/*##http://localhost:5177/*##http://localhost:5178/*##http://localhost:5179/*##http://localhost:5180/*##http://localhost:5181/*##http://localhost:5182/*##http://localhost:5183/*##http://localhost:5184/*##http://localhost:5196/*",
         "pkce.code.challenge.method": "S256"
       },
       "defaultClientScopes": [
