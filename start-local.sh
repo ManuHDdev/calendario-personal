@@ -44,6 +44,9 @@
 #   vine-resenas frontend →  :5193
 #   PostgreSQL          →  :5447   (vine-resenas)
 #   simuladores frontend  →  :5194  (sin backend)
+#   manuales backend      →  :3019
+#   manuales frontend     →  :5196
+#   PostgreSQL          →  :5448   (manuales)
 #   launcher (menú apps)  →  :5195  (/launcher/, proxeado por cada frontend)
 # ─────────────────────────────────────────────────────────────────────────────
 set -eo pipefail
@@ -92,6 +95,7 @@ cleanup() {
   warn "  cd finanzas/infra && docker compose -f docker-compose.local.yml down"
   warn "  cd viajes/infra && docker compose -f docker-compose.local.yml down"
   warn "  cd vine-resenas/infra && docker compose -f docker-compose.local.yml down"
+  warn "  cd manuales/infra && docker compose -f docker-compose.local.yml down"
 }
 trap cleanup EXIT INT TERM
 
@@ -186,6 +190,9 @@ info "PostgreSQL (viajes :5446)..."
 info "PostgreSQL (vine-resenas :5447)..."
 (cd "$SCRIPT_DIR/vine-resenas/infra" && docker compose -f docker-compose.local.yml up -d)
 
+info "PostgreSQL (manuales :5448)..."
+(cd "$SCRIPT_DIR/manuales/infra" && docker compose -f docker-compose.local.yml up -d)
+
 # ── 4. Esperar servicios ──────────────────────────────────────────────────────
 header "Esperando servicios"
 
@@ -266,6 +273,12 @@ wait_for_container \
   "PostgreSQL vine-resenas" \
   "vine-resenas-db-local" \
   "docker exec vine-resenas-db-local pg_isready -U vine_resenas -d vine_resenas" \
+  30
+
+wait_for_container \
+  "PostgreSQL manuales" \
+  "manuales-db-local" \
+  "docker exec manuales-db-local pg_isready -U manuales -d manuales" \
   30
 
 wait_for_container \
@@ -497,6 +510,19 @@ start_bg "vine-resenas-backend :3018" "vine-resenas-backend.log" "$SCRIPT_DIR/vi
       CORS_ORIGIN="http://localhost:5193" \
   npm run dev
 
+ensure_deps "$SCRIPT_DIR/manuales/backend"
+start_bg "manuales-backend :3019" "manuales-backend.log" "$SCRIPT_DIR/manuales/backend" \
+  env PORT=3019 \
+      MANUALES_DB_HOST="localhost" \
+      MANUALES_DB_PORT="5448" \
+      MANUALES_DB_NAME="manuales" \
+      MANUALES_DB_USER="manuales" \
+      MANUALES_DB_PASSWORD="manuales123" \
+      DATA_DIR="$SCRIPT_DIR/manuales/backend/data" \
+      KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs" \
+      CORS_ORIGIN="http://localhost:5196" \
+  npm run dev
+
 start_bg "calendario-backend :8081" "calendario-backend.log" "$SCRIPT_DIR/backend" \
   mvn spring-boot:run -Dspring-boot.run.profiles=dev
 
@@ -565,6 +591,10 @@ start_bg "viajes-frontend    :5192" "viajes-frontend.log" "$SCRIPT_DIR/viajes/fr
 
 ensure_deps "$SCRIPT_DIR/vine-resenas/frontend"
 start_bg "vine-resenas-frontend :5193" "vine-resenas-frontend.log" "$SCRIPT_DIR/vine-resenas/frontend" \
+  npm run dev
+
+ensure_deps "$SCRIPT_DIR/manuales/frontend"
+start_bg "manuales-frontend :5196" "manuales-frontend.log" "$SCRIPT_DIR/manuales/frontend" \
   npm run dev
 
 ensure_deps "$SCRIPT_DIR/simuladores/frontend"
@@ -664,6 +694,10 @@ echo -e "  ${CYAN}Vine Reseñas${NC}"
 echo -e "    Frontend         →  ${BOLD}http://localhost:5193/vine-resenas/${NC}"
 echo -e "    Backend health   →  http://localhost:3018/vine-resenas/api/health"
 echo -e "    ${YELLOW}ℹ  API de Claude (/v1) en local: Authorization: Bearer local-dev-vine-token${NC}"
+echo ""
+echo -e "  ${CYAN}Manuales${NC}"
+echo -e "    Frontend         →  ${BOLD}http://localhost:5196/manuales/${NC}"
+echo -e "    Backend health   →  http://localhost:3019/manuales/api/health"
 echo ""
 echo -e "  ${CYAN}Simuladores${NC} (sin backend, simulaciones en el navegador)"
 echo -e "    Frontend         →  ${BOLD}http://localhost:5194/simuladores/${NC}"
