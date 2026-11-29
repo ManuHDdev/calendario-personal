@@ -136,6 +136,38 @@ describe('manual CRUD', () => {
     expect(list.map((m) => m.id)).toEqual([a.id, b.id]);
   });
 
+  it('rejects a save based on a stale updated_at with 409 and the current updated_at', async () => {
+    const res = await app.inject({ method: 'POST', url: `${UI}/manuals`, headers: admin, payload: { title: 'A' } });
+    const created = res.json() as { id: string; updated_at: string };
+    const url = `${UI}/manuals/${created.id}`;
+    // Tab 1 saves from the loaded version and gets the new updated_at back.
+    const first = await app.inject({ method: 'PUT', url, headers: admin, payload: { title: 'Tab 1', baseUpdatedAt: created.updated_at } });
+    expect(first.statusCode).toBe(200);
+    const after = (first.json() as { updated_at: string }).updated_at;
+    expect(after).not.toBe(created.updated_at);
+    // Tab 2 still holds the original version: rejected, nothing overwritten.
+    const stale = await app.inject({ method: 'PUT', url, headers: admin, payload: { title: 'Tab 2', baseUpdatedAt: created.updated_at } });
+    expect(stale.statusCode).toBe(409);
+    expect(stale.json()).toMatchObject({ error: 'Conflict', updated_at: after });
+    expect(repo.manuals.get(created.id)?.title).toBe('Tab 1');
+    // Tab 1 keeps saving with the value it got back.
+    const next = await app.inject({ method: 'PUT', url, headers: admin, payload: { title: 'Tab 1 bis', baseUpdatedAt: after } });
+    expect(next.statusCode).toBe(200);
+  });
+
+  it('validates baseUpdatedAt and still 404s an unknown manual', async () => {
+    const { id } = await newManual();
+    const bad = await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, headers: admin, payload: { title: 'x', baseUpdatedAt: 'ayer' } });
+    expect(bad.statusCode).toBe(400);
+    const missing = await app.inject({
+      method: 'PUT',
+      url: `${UI}/manuals/00000000-0000-4000-8000-000000000000`,
+      headers: admin,
+      payload: { title: 'x', baseUpdatedAt: '2026-01-01T00:00:00.000Z' },
+    });
+    expect(missing.statusCode).toBe(404);
+  });
+
   it('rejects content with unknown node types or images without an id', async () => {
     const { id } = await newManual();
     for (const content of [

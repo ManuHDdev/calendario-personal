@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
-import type { ManualRepository, NewFont, NewImage } from '../db/repository';
+import type { ManualRepository, NewFont, NewImage, UpdateManualResult } from '../db/repository';
 import { EMPTY_DOC } from '../domain/content';
 import type { DocNode, FontRow, ImageRow, Manual, ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
@@ -32,12 +32,15 @@ export class FakeRepo implements ManualRepository {
     this.manuals.set(m.id, m);
     return m;
   }
-  async updateManual(id: string, patch: { title?: string; content?: DocNode }) {
+  async updateManual(id: string, patch: { title?: string; content?: DocNode }, baseUpdatedAt?: string): Promise<UpdateManualResult> {
     const m = this.manuals.get(id);
-    if (!m) return null;
+    if (!m) return { status: 'not_found' };
+    if (baseUpdatedAt !== undefined && Date.parse(baseUpdatedAt) !== Date.parse(m.updated_at)) {
+      return { status: 'conflict', updatedAt: m.updated_at };
+    }
     const next = { ...m, ...(patch.title !== undefined && { title: patch.title }), ...(patch.content && { content: patch.content }), updated_at: this.now() };
     this.manuals.set(id, next);
-    return next;
+    return { status: 'ok', manual: next };
   }
   async deleteManual(id: string) {
     if (!this.manuals.delete(id)) return false;

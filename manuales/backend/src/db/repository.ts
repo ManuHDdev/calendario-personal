@@ -21,12 +21,26 @@ export interface NewFont {
   size: number;
 }
 
+export type UpdateManualResult =
+  | { status: 'ok'; manual: Manual }
+  | { status: 'not_found' }
+  /** `baseUpdatedAt` did not match: someone saved in between. Carries the stored updated_at. */
+  | { status: 'conflict'; updatedAt: string };
+
 /** Persistence port. `PgManualRepository` in production, an in-memory fake in tests. */
 export interface ManualRepository {
   listManuals(): Promise<ManualSummary[]>;
   getManual(id: string): Promise<Manual | null>;
   createManual(title: string): Promise<Manual>;
-  updateManual(id: string, patch: { title?: string; content?: DocNode }): Promise<Manual | null>;
+  /**
+   * Optimistic concurrency: with `baseUpdatedAt` the write only applies if the stored updated_at still equals
+   * it (compared at millisecond precision, the precision the API exposes). Without it, it always applies.
+   */
+  updateManual(
+    id: string,
+    patch: { title?: string; content?: DocNode },
+    baseUpdatedAt?: string,
+  ): Promise<UpdateManualResult>;
   deleteManual(id: string): Promise<boolean>;
 
   addImage(img: NewImage): Promise<ImageRow>;
@@ -112,16 +126,27 @@ export class PgManualRepository implements ManualRepository {
     return toManual(rows[0]);
   }
 
-  async updateManual(id: string, patch: { title?: string; content?: DocNode }) {
+  async updateManual(
+    id: string,
+    patch: { title?: string; content?: DocNode },
+    baseUpdatedAt?: string,
+  ): Promise<UpdateManualResult> {
+    // The check and the write are one statement, so two concurrent saves from the same base cannot both win.
+    // updated_at is microsecond-precise in Postgres but reaches the client truncated to milliseconds.
     const { rows } = await this.pool.query(
       `UPDATE manual SET
          title = COALESCE($2, title),
          content = COALESCE($3::jsonb, content),
          updated_at = NOW()
-       WHERE id = $1 RETURNING *`,
-      [id, patch.title ?? null, patch.content ? JSON.stringify(patch.content) : null],
+       WHERE id = $1
+         AND ($4::timestamptz IS NULL
+              OR date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $4::timestamptz))
+       RETURNING *`,
+      [id, patch.title ?? null, patch.content ? JSON.stringify(patch.content) : null, baseUpdatedAt ?? null],
     );
-    return rows[0] ? toManual(rows[0]) : null;
+    if (rows[0]) return { status: 'ok', manual: toManual(rows[0]) };
+    const current = await this.pool.query('SELECT updated_at FROM manual WHERE id = $1', [id]);
+    return current.rows[0] ? { status: 'conflict', updatedAt: iso(current.rows[0].updated_at) } : { status: 'not_found' };
   }
 
   async deleteManual(id: string) {

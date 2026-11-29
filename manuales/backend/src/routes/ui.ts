@@ -13,7 +13,12 @@ import { fontPath, imagePath, readSingleUpload, sendStored } from './files';
 const titleSchema = z.string().trim().max(200);
 const createSchema = z.object({ title: titleSchema.optional() }).strict();
 const updateSchema = z
-  .object({ title: titleSchema.optional(), content: z.unknown().optional() })
+  .object({
+    title: titleSchema.optional(),
+    content: z.unknown().optional(),
+    /** The updated_at the client last saw; when sent, the save is rejected with 409 if it is stale. */
+    baseUpdatedAt: z.string().datetime({ offset: true }).optional(),
+  })
   .strict()
   .refine((b) => b.title !== undefined || b.content !== undefined, { message: 'Nothing to update' });
 const shareSchema = z.object({ label: z.string().trim().max(100).optional() }).strict();
@@ -71,12 +76,20 @@ export function uiRoutes(deps: AppDeps) {
       return manual;
     });
 
-    app.put('/manuals/:id', { onRequest: auth.write }, async (request) => {
+    app.put('/manuals/:id', { onRequest: auth.write }, async (request, reply) => {
       const id = uuidParam(request.params, 'id');
       const body = updateSchema.parse(request.body ?? {});
       const content = body.content === undefined ? undefined : validateContent(body.content);
-      const manual = await repo.updateManual(id, { title: body.title, content });
-      if (!manual) throw new HttpError(404, 'NotFound', 'Manual not found');
+      const result = await repo.updateManual(id, { title: body.title, content }, body.baseUpdatedAt);
+      if (result.status === 'not_found') throw new HttpError(404, 'NotFound', 'Manual not found');
+      if (result.status === 'conflict') {
+        return reply.code(409).send({
+          error: 'Conflict',
+          message: 'The manual was modified since it was loaded',
+          updated_at: result.updatedAt,
+        });
+      }
+      const { manual } = result;
       return { id: manual.id, title: manual.title, updated_at: manual.updated_at };
     });
 

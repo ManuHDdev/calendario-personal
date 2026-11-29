@@ -52,7 +52,8 @@ export const listManuals = () => request<ManualSummary[]>('/manuals');
 export const getManual = (id: string) => request<Manual>(`/manuals/${id}`);
 export const createManual = (title: string) =>
   request<Manual>('/manuals', { method: 'POST', body: JSON.stringify({ title }) });
-export const saveManual = (id: string, patch: { title?: string; content?: unknown }) =>
+/** `baseUpdatedAt` is the updated_at this client last saw: a stale one makes the server answer 409. */
+export const saveManual = (id: string, patch: { title?: string; content?: unknown; baseUpdatedAt?: string }) =>
   request<{ id: string; title: string; updated_at: string }>(`/manuals/${id}`, {
     method: 'PUT',
     body: JSON.stringify(patch),

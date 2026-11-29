@@ -10,8 +10,8 @@ import { SYSTEM_FONTS, customFontOptions, ensureFontStylesheet, type FontOption 
 import ManualView from '../editor/ManualView';
 import Toolbar from '../editor/Toolbar';
 import { formatDate } from '../lib/format';
-import { createSaver, type SaveStatus } from '../lib/saver';
-import { getManual, imageSrc, listFonts, saveManual, uploadImage } from '../services/api';
+import { createSaver, versionedSave, type SaveStatus } from '../lib/saver';
+import { ApiError, getManual, imageSrc, listFonts, saveManual, uploadImage } from '../services/api';
 import type { Manual } from '../types';
 
 const STATUS_TEXT: Record<SaveStatus, string> = {
@@ -20,7 +20,13 @@ const STATUS_TEXT: Record<SaveStatus, string> = {
   saving: 'Guardando…',
   saved: 'Guardado',
   error: 'Error al guardar',
+  conflict: 'Sin guardar',
 };
+
+export const CONFLICT_MESSAGE =
+  'Este manual se ha modificado en otra pestaña o dispositivo. Recarga para ver la última versión.';
+
+export const isConflict = (err: unknown) => err instanceof ApiError && err.status === 409;
 
 const imageFiles = (list: FileList | null | undefined) =>
   Array.from(list ?? []).filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
@@ -81,21 +87,24 @@ function Editor({ manual }: { manual: Manual }) {
   const latest = useRef<{ title: string; content?: JSONContent }>({ title: manual.title });
   const lastContent = useRef<string | null>(null);
 
-  const saver = useMemo(
-    () =>
-      createSaver<{ title: string; content?: JSONContent }>({
-        delayMs: 1200,
-        save: async (p) => {
-          const r = await saveManual(manual.id, p);
-          setUpdatedAt(r.updated_at);
-        },
-        onStatus: (s, err) => {
-          setStatus(s);
-          setSaveError(s === 'error' ? (err ?? null) : null);
-        },
-      }),
-    [manual.id],
-  );
+  const saver = useMemo(() => {
+    // Every save carries the updated_at of the last successful one, so a save made from a stale copy
+    // (another tab or device saved in between) is refused with 409 instead of overwriting it.
+    const versioned = versionedSave<{ title: string; content?: JSONContent }>(
+      manual.updated_at,
+      (p, baseUpdatedAt) => saveManual(manual.id, { ...p, baseUpdatedAt }),
+      setUpdatedAt,
+    );
+    return createSaver<{ title: string; content?: JSONContent }>({
+      delayMs: 1200,
+      save: versioned.save,
+      isFatal: isConflict,
+      onStatus: (s, err) => {
+        setStatus(s);
+        setSaveError(s === 'error' ? (err ?? null) : null);
+      },
+    });
+  }, [manual.id, manual.updated_at]);
 
   useEffect(() => {
     listFonts()
@@ -211,7 +220,7 @@ function Editor({ manual }: { manual: Manual }) {
             <span className={`save-status save-status--${status}`} title={saveError ?? `Última edición ${formatDate(updatedAt)}`}>
               {STATUS_TEXT[status]}
             </span>
-            <button type="button" className="btn btn--ghost" onClick={flush} disabled={status === 'saving'}>
+            <button type="button" className="btn btn--ghost" onClick={flush} disabled={status === 'saving' || status === 'conflict'}>
               Guardar
             </button>
             <button type="button" className="btn btn--primary" onClick={() => setSharing(true)}>
@@ -221,10 +230,16 @@ function Editor({ manual }: { manual: Manual }) {
         }
       />
       {editor && <Toolbar editor={editor} fonts={fonts} onInsertImage={(f) => insertImages.current([f])} uploadingImage={uploading > 0} />}
-      {(saveError || uploadError) && (
+      {status === 'conflict' ? (
         <p className="error banner" role="alert">
-          {saveError ? `No se pudo guardar: ${saveError}. Se reintentará con el próximo cambio o al pulsar Guardar.` : uploadError}
+          {CONFLICT_MESSAGE}
         </p>
+      ) : (
+        (saveError || uploadError) && (
+          <p className="error banner" role="alert">
+            {saveError ? `No se pudo guardar: ${saveError}. Se reintentará con el próximo cambio o al pulsar Guardar.` : uploadError}
+          </p>
+        )
       )}
       <main className="paper-wrap">
         <article className="paper">
