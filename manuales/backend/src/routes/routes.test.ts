@@ -234,6 +234,19 @@ describe('image upload validation', () => {
     expect(store.files.size).toBe(0);
   });
 
+  it('404 (not 500) and no orphan file when the manual is deleted mid-upload', async () => {
+    const { id } = await newManual();
+    const addImage = repo.addImage.bind(repo);
+    repo.addImage = async (img) => {
+      await repo.deleteManual(id); // another request deletes the manual while the file is being written
+      return addImage(img);
+    };
+    const res = await uploadImage(id);
+    expect(res.statusCode).toBe(404);
+    expect(store.files.size).toBe(0);
+    expect(repo.images.size).toBe(0);
+  });
+
   it('only a writer can upload', async () => {
     const { id } = await newManual();
     const mp = multipart({ name: 'a.png', type: 'image/png', data: PNG });

@@ -113,6 +113,8 @@ export function uiRoutes(deps: AppDeps) {
       try {
         await repo.addImage({ id, manualId, filename, mime: type.mime, size: upload.data.length });
       } catch (err) {
+        // Includes the manual being deleted mid-upload (the repo maps that FK violation to a 404): the file
+        // just written would otherwise be an orphan, since the manual's image dir is already gone.
         await store.remove(imagePath(manualId, filename)).catch(() => undefined);
         throw err;
       }

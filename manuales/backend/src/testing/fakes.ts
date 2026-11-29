@@ -50,6 +50,7 @@ export class FakeRepo implements ManualRepository {
   }
 
   async addImage(img: NewImage) {
+    if (!this.manuals.has(img.manualId)) throw new HttpError(404, 'NotFound', 'Manual not found');
     const row: ImageRow = { id: img.id, manual_id: img.manualId, filename: img.filename, mime: img.mime, size: img.size, created_at: this.now() };
     this.images.set(row.id, row);
     return row;

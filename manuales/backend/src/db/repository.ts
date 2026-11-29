@@ -43,6 +43,7 @@ export interface ManualRepository {
   ): Promise<UpdateManualResult>;
   deleteManual(id: string): Promise<boolean>;
 
+  /** Throws a 404 HttpError when the manual no longer exists (deleted while the upload was in progress). */
   addImage(img: NewImage): Promise<ImageRow>;
   getImage(id: string): Promise<ImageRow | null>;
 
@@ -155,11 +156,17 @@ export class PgManualRepository implements ManualRepository {
   }
 
   async addImage(img: NewImage) {
-    const { rows } = await this.pool.query(
-      'INSERT INTO manual_image (id, manual_id, filename, mime, size) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-      [img.id, img.manualId, img.filename, img.mime, img.size],
-    );
-    return toImage(rows[0]);
+    try {
+      const { rows } = await this.pool.query(
+        'INSERT INTO manual_image (id, manual_id, filename, mime, size) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+        [img.id, img.manualId, img.filename, img.mime, img.size],
+      );
+      return toImage(rows[0]);
+    } catch (err) {
+      // foreign_key_violation: the manual was deleted between the route's existence check and this insert.
+      if ((err as { code?: string }).code === '23503') throw new HttpError(404, 'NotFound', 'Manual not found');
+      throw err;
+    }
   }
 
   async getImage(id: string) {
