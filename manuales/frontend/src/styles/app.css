@@ -118,3 +118,18 @@
 .link-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .link-item--revoked { opacity: 0.6; }
 .revoked summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); margin-bottom: 8px; }
+
+/* ── Crop dialog ──────────────────────────────────────────────────────── */
+.dialog--wide { max-width: 760px; }
+.dialog__footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.crop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.crop-aspects { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; background: var(--bg-primary); color: var(--text-primary); }
+.chip:hover { background: var(--bg-secondary); }
+.chip--active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.crop-zoom { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.crop-zoom input { width: 120px; }
+.crop-note { font-size: 13px; }
+.crop-box { overflow: auto; background: var(--bg-secondary); border-radius: var(--radius-sm); display: flex; max-width: 100%; }
+.crop-box > * { margin: auto; }
+.crop-box .ReactCrop { flex-shrink: 0; }

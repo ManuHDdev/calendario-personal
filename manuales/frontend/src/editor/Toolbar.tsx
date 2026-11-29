@@ -15,6 +15,8 @@ interface Props {
   editor: Editor;
   fonts: FontOption[];
   onInsertImage: (file: File) => void;
+  /** Re-crop the selected image (from its original). */
+  onCropImage?: () => void;
   uploadingImage?: boolean;
 }
 
@@ -38,7 +40,7 @@ function Btn(props: { label: string; active?: boolean; disabled?: boolean; onCli
   );
 }
 
-export default function Toolbar({ editor, fonts, onInsertImage, uploadingImage }: Props) {
+export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, uploadingImage }: Props) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => {
@@ -68,6 +70,7 @@ export default function Toolbar({ editor, fonts, onInsertImage, uploadingImage }
         color: safeColor(ts.color) ?? '#000000',
         canUndo: e.can().undo(),
         canRedo: e.can().redo(),
+        imageSelected: e.isActive('image'),
       };
     },
   });
@@ -222,6 +225,11 @@ export default function Toolbar({ editor, fonts, onInsertImage, uploadingImage }
         <Btn label="Insertar imagen" disabled={uploadingImage} onClick={() => fileRef.current?.click()}>
           {uploadingImage ? '…' : '🖼'}
         </Btn>
+        {onCropImage && (
+          <Btn label="Recortar imagen (selecciona una imagen)" disabled={!s.imageSelected || uploadingImage} onClick={onCropImage}>
+            ✂
+          </Btn>
+        )}
         <input
           ref={fileRef}
           type="file"

@@ -95,11 +95,22 @@ export const saveManual = (
   );
 export const deleteManual = (id: string) => request<void>(`/manuals/${id}`, { method: 'DELETE' });
 
-export function uploadImage(manualId: string, file: File) {
-  const form = new FormData();
-  form.append('file', file, file.name);
-  return request<{ id: string; url: string }>(`/manuals/${manualId}/images`, { method: 'POST', body: form });
+export interface UploadedImage {
+  id: string;
+  url: string;
+  originalImageId: string | null;
 }
+
+/** `originalImageId`: this upload is a crop of that image (kept so it can be re-cropped from it later). */
+export function uploadImage(manualId: string, file: Blob, opts: { name?: string; originalImageId?: string } = {}) {
+  const form = new FormData();
+  if (opts.originalImageId) form.append('originalImageId', opts.originalImageId);
+  form.append('file', file, opts.name ?? (file instanceof File ? file.name : 'imagen'));
+  return request<UploadedImage>(`/manuals/${manualId}/images`, { method: 'POST', body: form });
+}
+
+export const getImageInfo = (imageId: string) =>
+  request<{ id: string; mime: string; size: number; originalImageId: string | null }>(`/images/${imageId}/info`);
 
 export const listShareLinks = (manualId: string) => request<ShareLinkInfo[]>(`/manuals/${manualId}/share-links`);
 export const createShareLink = (manualId: string, label: string) =>
