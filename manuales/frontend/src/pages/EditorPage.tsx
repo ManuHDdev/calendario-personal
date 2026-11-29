@@ -79,6 +79,7 @@ function Editor({ manual }: { manual: Manual }) {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const latest = useRef<{ title: string; content?: JSONContent }>({ title: manual.title });
+  const lastContent = useRef<string | null>(null);
 
   const saver = useMemo(
     () =>
@@ -127,8 +128,17 @@ function Editor({ manual }: { manual: Manual }) {
         return true;
       },
     },
+    // Opening a manual can emit updates that change nothing (schema normalization, node views settling):
+    // only real changes against the last known content are saved, so merely viewing never bumps updated_at.
+    onCreate: ({ editor: e }) => {
+      lastContent.current = JSON.stringify(e.getJSON());
+    },
     onUpdate: ({ editor: e }) => {
-      latest.current = { ...latest.current, content: e.getJSON() };
+      const json = e.getJSON();
+      const serialized = JSON.stringify(json);
+      if (serialized === lastContent.current) return;
+      lastContent.current = serialized;
+      latest.current = { ...latest.current, content: json };
       saver.schedule(latest.current);
     },
   });

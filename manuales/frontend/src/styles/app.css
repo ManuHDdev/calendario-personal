@@ -88,7 +88,11 @@
 
 .paper-wrap { flex: 1; padding: 24px 16px 64px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
 .paper { width: 100%; max-width: 816px; min-height: 70vh; background: var(--paper); color: var(--paper-text); border-radius: 4px; box-shadow: var(--shadow-md); padding: 64px 72px; }
-@media (max-width: 640px) { .paper { padding: 24px 20px; } }
+@media (max-width: 640px) {
+  .paper { padding: 24px 20px; }
+  /* Autosave keeps working; on a phone the title needs the room more than the status and the button. */
+  .page--editor .save-status, .page--editor .app-header .btn--ghost { display: none; }
+}
 
 /* Document typography (editor + viewer). Size/family/colour of spans come from inline styles. */
 .doc, .doc .tiptap { outline: none; font-size: 12pt; line-height: 1.6; overflow-wrap: break-word; }
@@ -101,7 +105,7 @@
 .doc pre { background: var(--bg-secondary); border-radius: 6px; padding: 0.8em 1em; font-family: 'Courier New', monospace; font-size: 0.9em; overflow-x: auto; }
 .doc code { font-family: 'Courier New', monospace; background: var(--bg-secondary); padding: 0 0.25em; border-radius: 3px; }
 .doc hr { border: none; border-top: 1px solid var(--border); margin: 1.2em 0; }
-.doc img { max-width: 100%; height: auto; display: block; margin: 0.5em auto; border-radius: 2px; }
+.doc img { max-width: 100%; height: auto; display: block; margin: 0.5em 0; border-radius: 2px; }
 .doc img.ProseMirror-selectednode, .doc .ProseMirror-selectednode img { outline: 2px solid var(--accent); }
 .doc [data-resize-handle] { width: 10px; height: 10px; background: var(--accent); border-radius: 2px; }
 
