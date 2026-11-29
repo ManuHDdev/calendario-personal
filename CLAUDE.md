@@ -2359,11 +2359,77 @@ Frontend `:5194` (sin backend).
 
 ---
 
+## Manuales — manuales y posts con editor tipo Word y enlaces públicos revocables
+
+### Ubicación
+Calendario/manuales/ dentro del monorepo elbunkerdelingeniero.
+
+### Stack
+- Backend: Fastify 4 + Node.js + TypeScript (mismo patrón que Vine Reseñas: deps inyectadas, repositorio pg + fakes en memoria para tests)
+- Frontend: React 18 + Vite + TypeScript, editor **TipTap 3** (`@tiptap/react`, StarterKit, TextStyle + FontFamily/FontSize/Color, TextAlign, Image con asas de redimensionado), con interruptor claro/oscuro
+- Base de datos: PostgreSQL 15, propia (`manuales`), tablas `manual` (contenido como **JSON de TipTap** en `JSONB`), `manual_image`, `share_link`, `font`; sin ORM
+- Ficheros: imágenes y fuentes en el volumen con nombre `manuales_data` (montado en `/data`: `images/<manualId>/<imageId>.<ext>` y `fonts/<fontId>.<ext>`), nombres = UUID generados en servidor
+- Autenticación: Keycloak 26.1, realm "calendario", JWT verificado a mano (copia del middleware de vine-resenas, con `?token=` para `<img>`)
+- Validaciones: Zod en los bodies + validación propia del documento TipTap
+- Tests: vitest en backend (ciclo de vida de enlaces, auth, validación de imágenes/fuentes, esquema) y frontend (toolbar real de TipTap en jsdom, tamaño de fuente, sanitizado, autosave, página pública, diálogo de enlaces)
+
+### Qué hace
+El propietario escribe manuales/posts con un editor estilo Word: estilos de párrafo (Normal, Título 1-3, Cita, Código), **fuente por selección** (fuentes de sistema + fuentes importadas), **tamaño libre en pt** (cualquier número 1-400, admite `13,5`; A−/A+ saltan entre los tamaños típicos), negrita/cursiva/subrayado/tachado, color, alineación, listas, línea horizontal e **imágenes** (botón, pegar o arrastrar; redimensionables). Autoguardado con debounce (1,2 s), serializado (nunca dos guardados a la vez) y con reintento; Ctrl+S o "Guardar" fuerza el guardado. Puede generar **enlaces públicos** de solo lectura por manual para alguien sin cuenta y **revocarlos**.
+
+### Roles
+- `admin` o `manuales_admin` → escritura (crear/editar/borrar manuales, subir imágenes y fuentes, gestionar enlaces públicos)
+- `admin`, `manuales_admin` o `manuales_invitado` → lectura de los manuales (vista de solo lectura, sin enlaces ni fuentes)
+- `familia` e `invitado` **no** tienen acceso: los manuales son privados y solo salen fuera mediante enlace público
+- En el AppLauncher la entrada es `roles: ['admin', 'manuales_admin', 'manuales_invitado']`, color `#0f766e`, icono de libro abierto
+
+### Rutas (`/manuales/api/*`)
+- `/ui/*` — JWT de Keycloak:
+  - `GET/POST /manuals`, `GET/PUT/DELETE /manuals/:id` (PUT `{title?, content?}`; DELETE borra también imágenes y enlaces)
+  - `POST /manuals/:id/images` (multipart `file`) → `{id, url}`; `GET /images/:id` (acepta `?token=`)
+  - `GET/POST /manuals/:id/share-links`, `DELETE /share-links/:id` (revocar) — solo escritura
+  - `GET /fonts` (lectura), `POST /fonts` (multipart `family`, `weight`, `style`, `file`), `DELETE /fonts/:id`
+- `/public/:token` y `/public/:token/images/:imageId` — **públicos, sin auth** (ver "Enlaces públicos")
+- `GET /fonts.css` y `GET /fonts/:id` — **públicos**: un `@font-face` por fuente subida, para que editor y visor público rendericen igual (son tipografías, no contenido privado)
+- `GET /health`
+
+### Enlaces públicos (IMPORTANTE)
+- Token de 256 bits (`crypto.randomBytes(32)`, base64url) en el path; **solo se guarda su SHA-256** en `share_link`, así que la URL completa se enseña **una única vez** al crearla (el diálogo lo avisa). Cada enlace lleva una etiqueta opcional para saber cuál revocar; puede haber varios por manual.
+- Revocar = `revoked_at = NOW()`. Desconocido, mal formado, revocado o de un manual borrado → **el mismo 404**. Rate limit por IP (300/min) y bloqueo tras 20 tokens inválidos en 10 min.
+- La página pública es la SPA en `/manuales/p/<token>`: `main.tsx` la detecta **antes** de `keycloak.init()` y su árbol de módulos nunca importa `services/keycloak` (un test lo comprueba). Sin launcher.
+- **Imágenes**: en el contenido se guarda `{ imageId }`, nunca una URL; el `src` lo calcula el render (`ManualImage` + `resolveSrc`): en el editor `/ui/images/<id>?token=<jwt>`, en el visor público `/public/<token>/images/<id>`. Esa ruta pública solo sirve una imagen si pertenece al manual del enlace **y** está referenciada en su contenido actual; tras revocar, 404. Respuestas públicas con `Cache-Control: no-store` y `Referrer-Policy: no-referrer`.
+- **XSS**: el contenido se guarda como JSON y se valida en el backend (lista blanca de nodos/marcas = las extensiones del editor; `image` exige `imageId` UUID; máx. 2 MB y 64 niveles). Se renderiza siempre a través del esquema de ProseMirror (nunca `innerHTML`); `font-size`/`font-family`/`color` pasan por listas blancas estrictas (`editor/textStyle.ts`) y el HTML pegado con `<img>` externo se descarta. Sin enlaces (`link: false`) en v1. Además, el nginx de la imagen sirve `/manuales/p/` con CSP estricta (`script-src 'self'`, por eso el script de tema va en `public/theme-init.js` y no inline).
+- **Logs**: el serializador de Fastify quita la query (`?token=`) y redacta `/public/<token>`; `access_log off` en `location /manuales/` de `nginx/calendario.conf` y en `/manuales/api/` y `/manuales/p/` del nginx de la imagen.
+
+### Validación de ficheros
+- Imágenes: JPEG/PNG/GIF/WebP detectados por **magic bytes** (no se fía del MIME ni de la extensión; SVG rechazado), máx. 10 MB.
+- Fuentes: extensión `.ttf/.otf/.woff/.woff2` **y** magic bytes coherentes (`00010000`/`true`, `OTTO`, `wOFF`, `wOF2`; un `.otf` con contorno TrueType se acepta), máx. 10 MB. Nombre de familia restringido a letras/dígitos/espacio/`-`/`_` (acaba dentro de CSS); `(familia, grosor, estilo)` único (409). El formulario adivina grosor/estilo del nombre del fichero (`Lato-BoldItalic.woff2` → 700 cursiva).
+- **Límite alineado en tres sitios**: `IMAGE_MAX_BYTES`/`FONT_MAX_BYTES` (`backend/src/domain/fileTypes.ts`), `client_max_body_size 12m` en `frontend/nginx.conf` y en `location /manuales/` de `nginx/calendario.conf`.
+
+### Esquema
+`infra/init.sql` solo corre con volumen nuevo; `backend/src/db/ensureSchema.ts` aplica las mismas sentencias idempotentes en cada arranque y un test compara ambos ficheros. Si se toca uno, tocar el otro. Las imágenes que se quitan del texto se quedan en disco (no hay GC, para que deshacer no rompa nada); se borran al borrar el manual.
+
+### Variables de entorno del backend
+`MANUALES_DB_HOST`, `MANUALES_DB_NAME`, `MANUALES_DB_USER`, `MANUALES_DB_PASSWORD`, `MANUALES_DB_PORT`, `KEYCLOAK_CERTS_URL`, `CORS_ORIGIN`, `DATA_DIR` (default `/data`), `PORT` (default 3019). El `.env` de producción se crea a mano antes del primer despliegue (ver `DEPLOY_NOTES.md`).
+
+### Copias de seguridad
+Dos volúmenes: `manuales_pgdata` (BD) y `manuales_data` (imágenes y fuentes). Hay que respaldar **ambos**.
+
+### Puerto local
+Frontend `:5196`, backend `:3019`, PostgreSQL `:5448`. `start-local.sh`/`start-local.ps1` lo arrancan.
+
+### Red Docker
+`calendario-net` (externa)
+
+### Imágenes Docker
+`ghcr.io/manuhddev/manuales-backend:latest`, `ghcr.io/manuhddev/manuales-frontend:latest`
+
+---
+
 ## Sistema de roles (OBLIGATORIO conocer)
 
-Los dieciocho roles de realm en Keycloak son `admin`, `familia`, `invitado`, `paraisos_admin`, `mapacyd_admin`,
+Los veinte roles de realm en Keycloak son `admin`, `familia`, `invitado`, `paraisos_admin`, `mapacyd_admin`,
 `mapacyd_invitado`, `reparto_admin`, `reparto_invitado`, `mensajeria_admin`, `mensajeria_invitado`,
-`tenis_admin`, `tenis_invitado`, `descargas_admin`, `descargas_invitado`, `viajes_admin`, `viajes_invitado`, `vine_admin`, `vine_invitado`. Cualquier código que filtre por rol DEBE usar
+`tenis_admin`, `tenis_invitado`, `descargas_admin`, `descargas_invitado`, `viajes_admin`, `viajes_invitado`, `vine_admin`, `vine_invitado`, `manuales_admin`, `manuales_invitado`. Cualquier código que filtre por rol DEBE usar
 exactamente estos nombres.
 
 | Rol                 | Acceso                                                       |
@@ -2386,6 +2452,8 @@ exactamente estos nombres.
 | viajes_invitado     | Consulta de viajes, mapa e itinerario en Viajes (solo lectura)   |
 | vine_admin          | Gestión completa de productos, ficheros y reseñas en Vine Reseñas (escritura) |
 | vine_invitado       | Consulta de productos y reseñas en Vine Reseñas (solo lectura)   |
+| manuales_admin      | Crear, editar, borrar y compartir (enlaces públicos) manuales; subir imágenes y fuentes en Manuales |
+| manuales_invitado   | Lectura de los manuales en Manuales (sin editar, sin enlaces ni fuentes) |
 
 Locales tampoco añade rol: solo `admin`, como Gastos/Ofertas/Ruta/Pisos.
 
@@ -2396,6 +2464,8 @@ Descargas añade `descargas_admin` (ver + eliminar, irreversible) y `descargas_i
 Viajes añade `viajes_admin` (gestión completa) y `viajes_invitado` (solo lectura). `viajes_admin` se asigna a `propietario` por el script de realm; `viajes_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` también puede consultar Viajes (como MapaCYD) y `invitado` no. En el AppLauncher la entrada es admin-only por defecto.
 
 Vine Reseñas añade `vine_admin` (escritura) y `vine_invitado` (solo lectura). `vine_admin` se asigna a `propietario` por el script de realm; `vine_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'vine_admin', 'vine_invitado']`. Su API para Claude (`/vine-resenas/api/v1`) no usa roles de Keycloak sino un token bearer estático (`VINE_API_TOKEN`).
+
+Manuales añade `manuales_admin` (escritura) y `manuales_invitado` (solo lectura). `manuales_admin` se asigna a `propietario` por el script de realm; `manuales_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'manuales_admin', 'manuales_invitado']`. Quien no tiene cuenta solo ve un manual mediante un enlace público revocable (`/manuales/p/<token>`), sin Keycloak.
 
 Ytdl y Paraísos no aparecen en esta tabla porque son públicas: no requieren
 ningún rol ni sesión iniciada, a diferencia del resto de subapps. Gastos, Panel,
@@ -2427,7 +2497,7 @@ fue el segundo y `mensajeria_invitado` el tercero. A diferencia de los roles
 los tres se crean en el realm pero quedan sin asignar, delegables manualmente
 desde Panel cuando haga falta.
 
-El usuario por defecto se llama `propietario` y tiene roles `admin`, `paraisos_admin`, `mapacyd_admin`, `reparto_admin`, `mensajeria_admin`, `tenis_admin`, `descargas_admin`, `viajes_admin` y `vine_admin`.
+El usuario por defecto se llama `propietario` y tiene roles `admin`, `paraisos_admin`, `mapacyd_admin`, `reparto_admin`, `mensajeria_admin`, `tenis_admin`, `descargas_admin`, `viajes_admin`, `vine_admin` y `manuales_admin`.
 
 ## Keycloak — configuración y despliegue
 
@@ -2483,6 +2553,7 @@ su contenido tras aplicar las instrucciones (dejar el archivo vacío).
 | Semáforos          | :5191    | :3017   |
 | Vine Reseñas       | :5193    | :3018   |
 | Simuladores        | :5194    | —       |
+| Manuales           | :5196    | :3019   |
 | Keycloak           | :8080    | —       |
 | PostgreSQL (cal)   | :5433    | —       |
 | PostgreSQL (mapacyd)| :5434   | —       |
@@ -2499,6 +2570,7 @@ su contenido tras aplicar las instrucciones (dejar el archivo vacío).
 | PostgreSQL (viajes)| :5446   | —       |
 | PostgreSQL (semaforos)| :5445 | —      |
 | PostgreSQL (vine-resenas)| :5447 | —   |
+| PostgreSQL (manuales)| :5448  | —       |
 
 ## Deuda técnica conocida
 
