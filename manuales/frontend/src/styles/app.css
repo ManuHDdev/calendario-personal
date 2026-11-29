@@ -118,3 +118,28 @@
 .link-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .link-item--revoked { opacity: 0.6; }
 .revoked summary { cursor: pointer; font-size: 14px; color: var(--text-secondary); margin-bottom: 8px; }
+
+/* ── Crop dialog ──────────────────────────────────────────────────────── */
+.dialog--wide { max-width: 760px; }
+.dialog__footer { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.crop-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.crop-aspects { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; background: var(--bg-primary); color: var(--text-primary); }
+.chip:hover { background: var(--bg-secondary); }
+.chip--active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.crop-zoom { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); }
+.crop-zoom input { width: 120px; }
+.crop-note { font-size: 13px; }
+.crop-box { overflow: auto; background: var(--bg-secondary); border-radius: var(--radius-sm); display: flex; max-width: 100%; }
+.crop-box > * { margin: auto; }
+.crop-box .ReactCrop { flex-shrink: 0; }
+
+/* ── Links ────────────────────────────────────────────────────────────── */
+.doc a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.doc:not(.doc--readonly) a { cursor: text; }
+.link-popover { z-index: 40; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: min(520px, calc(100vw - 16px)); padding: 8px; background: var(--bg-primary); border: 1px solid var(--border); border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); }
+.link-popover__input { min-width: 220px; }
+.link-popover__href { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-secondary); padding: 0 4px; }
+.link-popover__error { flex-basis: 100%; font-size: 13px; }
+.link-popover .btn { padding: 6px 10px; }
+.input--invalid { border-color: var(--danger); }

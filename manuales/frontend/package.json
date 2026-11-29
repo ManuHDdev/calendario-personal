@@ -12,6 +12,7 @@
   "dependencies": {
     "@tiptap/core": "^3.11.0",
     "@tiptap/extension-image": "^3.11.0",
+    "@tiptap/extension-link": "^3.35.1",
     "@tiptap/extension-text-align": "^3.11.0",
     "@tiptap/extension-text-style": "^3.11.0",
     "@tiptap/pm": "^3.11.0",
@@ -20,6 +21,7 @@
     "keycloak-js": "^26.1.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "react-image-crop": "^11.1.2",
     "react-router-dom": "^6.24.0"
   },
   "devDependencies": {

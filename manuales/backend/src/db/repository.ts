@@ -9,6 +9,8 @@ export interface NewImage {
   filename: string;
   mime: string;
   size: number;
+  /** Set when this upload is a crop of another image of the same manual. */
+  originalImageId?: string | null;
 }
 
 export interface NewFont {
@@ -78,6 +80,7 @@ function toImage(r: Record<string, unknown>): ImageRow {
     mime: String(r.mime),
     size: Number(r.size),
     created_at: iso(r.created_at),
+    original_image_id: r.original_image_id == null ? null : String(r.original_image_id),
   };
 }
 function toLink(r: Record<string, unknown>): ShareLink {
@@ -158,8 +161,9 @@ export class PgManualRepository implements ManualRepository {
   async addImage(img: NewImage) {
     try {
       const { rows } = await this.pool.query(
-        'INSERT INTO manual_image (id, manual_id, filename, mime, size) VALUES ($1, $2, $3, $4, $5) RETURNING *',
-        [img.id, img.manualId, img.filename, img.mime, img.size],
+        `INSERT INTO manual_image (id, manual_id, filename, mime, size, original_image_id)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+        [img.id, img.manualId, img.filename, img.mime, img.size, img.originalImageId ?? null],
       );
       return toImage(rows[0]);
     } catch (err) {

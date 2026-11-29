@@ -5,13 +5,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import ShareLinks from '../components/ShareLinks';
+import CropDialog, { type CropDecision, type CropSource } from '../crop/CropDialog';
+import { croppedFileName } from '../crop/cropMath';
+import { replaceImageId, selectedImage } from '../editor/imageNodes';
 import { buildExtensions } from '../editor/extensions';
 import { SYSTEM_FONTS, customFontOptions, ensureFontStylesheet, type FontOption } from '../editor/fonts';
 import ManualView from '../editor/ManualView';
 import Toolbar from '../editor/Toolbar';
 import { formatDate } from '../lib/format';
 import { createSaver, versionedSave, type SaveStatus } from '../lib/saver';
-import { ApiError, getManual, imageSrc, listFonts, saveManual, uploadImage } from '../services/api';
+import { ApiError, getImageInfo, getManual, imageSrc, listFonts, saveManual, uploadImage } from '../services/api';
 import type { Manual } from '../types';
 
 const STATUS_TEXT: Record<SaveStatus, string> = {
@@ -152,13 +155,39 @@ function Editor({ manual }: { manual: Manual }) {
     },
   });
 
+  const [cropRequest, setCropRequest] = useState<{
+    source: CropSource;
+    recrop: boolean;
+    resolve: (d: CropDecision) => void;
+  } | null>(null);
+  const askCrop = (source: CropSource, recrop = false) =>
+    new Promise<CropDecision>((resolve) => setCropRequest({ source, recrop, resolve }));
+
+  // Every inserted image (button, paste, drop) goes through the crop dialog first. A crop uploads BOTH the
+  // original and the crop (linked by originalImageId) so it can be re-cropped later without losing pixels;
+  // only the crop is referenced by the content, so only the crop is ever public.
   insertImages.current = async (files: File[], pos?: number) => {
     if (!editor) return;
     setUploadError(null);
     for (const file of files) {
+      const url = URL.createObjectURL(file);
+      let decision: CropDecision;
+      try {
+        decision = await askCrop({ url, mime: file.type, name: file.name });
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      if (decision.kind === 'cancel') continue;
       setUploading((n) => n + 1);
       try {
-        const img = await uploadImage(manual.id, file);
+        const original = await uploadImage(manual.id, file);
+        const img =
+          decision.kind === 'crop'
+            ? await uploadImage(manual.id, decision.blob, {
+                name: croppedFileName(file.name, decision.type),
+                originalImageId: original.id,
+              })
+            : original;
         const node = { type: 'image', attrs: { imageId: img.id, alt: file.name.replace(/\.[^.]+$/, '') } };
         if (pos != null) editor.chain().focus().insertContentAt(pos, node).run();
         else editor.chain().focus().insertContent(node).run();
@@ -169,6 +198,40 @@ function Editor({ manual }: { manual: Manual }) {
       }
     }
   };
+
+  // "Recortar" on a selected image: always starts from the ORIGINAL upload, never from the current crop.
+  async function recropSelected() {
+    if (!editor) return;
+    const selected = selectedImage(editor);
+    if (!selected) return;
+    setUploadError(null);
+    try {
+      const info = await getImageInfo(selected.imageId);
+      const sourceId = info.originalImageId ?? selected.imageId;
+      const mime = sourceId === selected.imageId ? info.mime : (await getImageInfo(sourceId)).mime;
+      const decision = await askCrop({ url: imageSrc(sourceId), mime, name: selected.alt || 'imagen' }, true);
+      if (decision.kind === 'cancel') return;
+      let newId = sourceId;
+      if (decision.kind === 'crop') {
+        setUploading((n) => n + 1);
+        try {
+          newId = (
+            await uploadImage(manual.id, decision.blob, {
+              name: croppedFileName(selected.alt || 'imagen', decision.type),
+              originalImageId: sourceId,
+            })
+          ).id;
+        } finally {
+          setUploading((n) => n - 1);
+        }
+      }
+      if (newId !== selected.imageId && !replaceImageId(editor, selected.imageId, newId, selected.pos)) {
+        setUploadError('La imagen ya no está en el manual.');
+      }
+    } catch (e) {
+      setUploadError(`No se pudo recortar: ${e instanceof Error ? e.message : 'error desconocido'}`);
+    }
+  }
 
   const flush = useCallback(() => void saver.flush(), [saver]);
 
@@ -231,7 +294,15 @@ function Editor({ manual }: { manual: Manual }) {
           </>
         }
       />
-      {editor && <Toolbar editor={editor} fonts={fonts} onInsertImage={(f) => insertImages.current([f])} uploadingImage={uploading > 0} />}
+      {editor && (
+        <Toolbar
+          editor={editor}
+          fonts={fonts}
+          onInsertImage={(f) => insertImages.current([f])}
+          onCropImage={() => void recropSelected()}
+          uploadingImage={uploading > 0}
+        />
+      )}
       {status === 'conflict' ? (
         <p className="error banner" role="alert">
           {CONFLICT_MESSAGE}
@@ -249,6 +320,16 @@ function Editor({ manual }: { manual: Manual }) {
         </article>
       </main>
       {sharing && <ShareLinks manualId={manual.id} onClose={() => setSharing(false)} />}
+      {cropRequest && (
+        <CropDialog
+          source={cropRequest.source}
+          recrop={cropRequest.recrop}
+          onDone={(d) => {
+            setCropRequest(null);
+            cropRequest.resolve(d);
+          }}
+        />
+      )}
     </div>
   );
 }
