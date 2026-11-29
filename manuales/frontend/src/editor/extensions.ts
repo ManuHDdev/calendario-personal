@@ -1,0 +1,71 @@
+import type { Extensions } from '@tiptap/core';
+import Image from '@tiptap/extension-image';
+import TextAlign from '@tiptap/extension-text-align';
+import { TextStyle } from '@tiptap/extension-text-style';
+import StarterKit from '@tiptap/starter-kit';
+import { SafeColor, SafeFontFamily, SafeFontSize } from './textStyle';
+
+export type ImageSrcResolver = (imageId: string) => string;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const isImageId = (v: unknown): v is string => typeof v === 'string' && UUID_RE.test(v);
+
+interface ManualImageOptions {
+  resolveSrc: ImageSrcResolver;
+}
+
+/**
+ * Images are stored as `{ imageId }`, never as a URL: the same manual is shown in the editor (authenticated
+ * URL with ?token=) and on the public page (URL scoped to the share token), so the src is computed at render
+ * time by `resolveSrc`. Pasted HTML <img> without data-image-id is ignored, so content never points at an
+ * external URL (and the backend rejects image nodes without a valid imageId anyway).
+ */
+export const ManualImage = Image.extend<ManualImageOptions & Record<string, unknown>>({
+  addOptions() {
+    return { ...this.parent?.(), resolveSrc: () => '' } as never;
+  },
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      src: { default: null, rendered: false, parseHTML: () => null },
+      imageId: {
+        default: null,
+        parseHTML: (el: HTMLElement) => (isImageId(el.dataset.imageId) ? el.dataset.imageId : null),
+        renderHTML: (attrs: Record<string, unknown>) =>
+          isImageId(attrs.imageId)
+            ? { 'data-image-id': attrs.imageId, src: (this.options as unknown as ManualImageOptions).resolveSrc(attrs.imageId) }
+            : {},
+      },
+    };
+  },
+  parseHTML() {
+    return [{ tag: 'img[data-image-id]' }];
+  },
+});
+
+/**
+ * The single extension list shared by the editor and the read-only viewer. The node/mark types it produces
+ * MUST match ALLOWED_NODES/ALLOWED_MARKS in backend/src/domain/content.ts.
+ */
+export function buildExtensions(opts: { resolveImageSrc: ImageSrcResolver; editable: boolean }): Extensions {
+  return [
+    StarterKit.configure({
+      // No links in v1: they are the classic XSS vector (javascript:) and not needed for manuals yet.
+      link: false,
+      heading: { levels: [1, 2, 3] },
+    }),
+    TextStyle,
+    SafeFontFamily,
+    SafeFontSize,
+    SafeColor,
+    TextAlign.configure({ types: ['heading', 'paragraph'] }),
+    ManualImage.configure({
+      resolveSrc: opts.resolveImageSrc,
+      resize: opts.editable
+        ? { enabled: true, directions: ['bottom-right', 'bottom-left'], minWidth: 40, minHeight: 40, alwaysPreserveAspectRatio: true }
+        : false,
+    } as never),
+  ];
+}
+
+export const EMPTY_DOC = { type: 'doc', content: [{ type: 'paragraph' }] };
