@@ -1,0 +1,180 @@
+import { randomUUID } from 'crypto';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { isUuid, validateContent } from '../domain/content';
+import { FONT_EXT, assertFont, assertImage, parseFamily, parseStyle, parseWeight } from '../domain/fileTypes';
+import type { FontRow, ShareLink } from '../domain/types';
+import { HttpError } from '../errors';
+import { createShareLink, shareUrl } from '../services/shareLinks';
+import type { AppDeps } from './deps';
+import { API_PREFIX } from './deps';
+import { fontPath, imagePath, readSingleUpload, sendStored } from './files';
+
+const titleSchema = z.string().trim().max(200);
+const createSchema = z.object({ title: titleSchema.optional() }).strict();
+const updateSchema = z
+  .object({
+    title: titleSchema.optional(),
+    content: z.unknown().optional(),
+    /** The updated_at the client last saw; when sent, the save is rejected with 409 if it is stale. */
+    baseUpdatedAt: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict()
+  .refine((b) => b.title !== undefined || b.content !== undefined, { message: 'Nothing to update' });
+const shareSchema = z.object({ label: z.string().trim().max(100).optional() }).strict();
+
+/** Route params that must be UUIDs: anything else is simply "not found". */
+function uuidParam(params: unknown, key: string): string {
+  const v = (params as Record<string, unknown>)[key];
+  if (!isUuid(v)) throw new HttpError(404, 'NotFound', 'Not found');
+  return v;
+}
+
+export const imageUiUrl = (id: string) => `${API_PREFIX}/ui/images/${id}`;
+
+function presentLink(l: ShareLink) {
+  return {
+    id: l.id,
+    label: l.label,
+    createdAt: l.created_at,
+    revokedAt: l.revoked_at,
+    lastUsedAt: l.last_used_at,
+    active: !l.revoked_at,
+  };
+}
+
+export function presentFont(f: FontRow) {
+  return {
+    id: f.id,
+    family: f.family,
+    weight: f.weight,
+    style: f.style,
+    format: f.format,
+    size: f.size,
+    createdAt: f.created_at,
+    url: `${API_PREFIX}/fonts/${f.id}`,
+  };
+}
+
+/** Keycloak-protected routes for the owner's UI, mounted under /manuales/api/ui. */
+export function uiRoutes(deps: AppDeps) {
+  const { repo, store, auth } = deps;
+
+  return async function (app: FastifyInstance): Promise<void> {
+    // ── Manuals ────────────────────────────────────────────────────────────
+    app.get('/manuals', { onRequest: auth.read }, async () => repo.listManuals());
+
+    app.post('/manuals', { onRequest: auth.write }, async (request, reply) => {
+      const { title } = createSchema.parse(request.body ?? {});
+      const manual = await repo.createManual(title || 'Sin título');
+      return reply.code(201).send(manual);
+    });
+
+    app.get('/manuals/:id', { onRequest: auth.read }, async (request) => {
+      const manual = await repo.getManual(uuidParam(request.params, 'id'));
+      if (!manual) throw new HttpError(404, 'NotFound', 'Manual not found');
+      return manual;
+    });
+
+    app.put('/manuals/:id', { onRequest: auth.write }, async (request, reply) => {
+      const id = uuidParam(request.params, 'id');
+      const body = updateSchema.parse(request.body ?? {});
+      const content = body.content === undefined ? undefined : validateContent(body.content);
+      const result = await repo.updateManual(id, { title: body.title, content }, body.baseUpdatedAt);
+      if (result.status === 'not_found') throw new HttpError(404, 'NotFound', 'Manual not found');
+      if (result.status === 'conflict') {
+        return reply.code(409).send({
+          error: 'Conflict',
+          message: 'The manual was modified since it was loaded',
+          updated_at: result.updatedAt,
+        });
+      }
+      const { manual } = result;
+      return { id: manual.id, title: manual.title, updated_at: manual.updated_at };
+    });
+
+    app.delete('/manuals/:id', { onRequest: auth.write }, async (request, reply) => {
+      const id = uuidParam(request.params, 'id');
+      if (!(await repo.deleteManual(id))) throw new HttpError(404, 'NotFound', 'Manual not found');
+      // Rows are gone (ON DELETE CASCADE); now the files. A failure here only leaves orphans on disk.
+      await store.removeDir(`images/${id}`).catch((err) => request.log.warn({ err }, 'could not remove images'));
+      return reply.code(204).send();
+    });
+
+    // ── Images ─────────────────────────────────────────────────────────────
+    app.post('/manuals/:id/images', { onRequest: auth.write }, async (request, reply) => {
+      const manualId = uuidParam(request.params, 'id');
+      if (!(await repo.getManual(manualId))) throw new HttpError(404, 'NotFound', 'Manual not found');
+      const upload = await readSingleUpload(request);
+      const type = assertImage(upload.data);
+      const id = randomUUID();
+      const filename = `${id}.${type.ext}`;
+      await store.write(imagePath(manualId, filename), upload.data);
+      try {
+        await repo.addImage({ id, manualId, filename, mime: type.mime, size: upload.data.length });
+      } catch (err) {
+        // Includes the manual being deleted mid-upload (the repo maps that FK violation to a 404): the file
+        // just written would otherwise be an orphan, since the manual's image dir is already gone.
+        await store.remove(imagePath(manualId, filename)).catch(() => undefined);
+        throw err;
+      }
+      return reply.code(201).send({ id, url: imageUiUrl(id), mime: type.mime, size: upload.data.length });
+    });
+
+    app.get('/images/:id', { onRequest: auth.readMedia }, async (request, reply) => {
+      const img = await repo.getImage(uuidParam(request.params, 'id'));
+      if (!img) throw new HttpError(404, 'NotFound', 'Image not found');
+      // Image ids are immutable (a new upload gets a new id), so the bytes never change.
+      return sendStored(reply, store, imagePath(img.manual_id, img.filename), img.mime, 'private, max-age=86400');
+    });
+
+    // ── Share links (management is write-only) ─────────────────────────────
+    app.get('/manuals/:id/share-links', { onRequest: auth.write }, async (request) => {
+      const id = uuidParam(request.params, 'id');
+      if (!(await repo.getManual(id))) throw new HttpError(404, 'NotFound', 'Manual not found');
+      return (await repo.listShareLinks(id)).map(presentLink);
+    });
+
+    app.post('/manuals/:id/share-links', { onRequest: auth.write }, async (request, reply) => {
+      const id = uuidParam(request.params, 'id');
+      const { label } = shareSchema.parse(request.body ?? {});
+      const { link, token } = await createShareLink(repo, id, label ?? '');
+      // The raw token is returned exactly once; the server keeps only its hash.
+      return reply.code(201).send({ ...presentLink(link), token, url: shareUrl(token) });
+    });
+
+    app.delete('/share-links/:id', { onRequest: auth.write }, async (request, reply) => {
+      const link = await repo.revokeShareLink(uuidParam(request.params, 'id'));
+      if (!link) throw new HttpError(404, 'NotFound', 'Link not found');
+      return reply.code(204).send();
+    });
+
+    // ── Fonts ──────────────────────────────────────────────────────────────
+    app.get('/fonts', { onRequest: auth.read }, async () => (await repo.listFonts()).map(presentFont));
+
+    app.post('/fonts', { onRequest: auth.write }, async (request, reply) => {
+      const upload = await readSingleUpload(request);
+      const format = assertFont(upload.data, upload.filename);
+      const family = parseFamily(upload.fields.family, upload.filename);
+      const weight = parseWeight(upload.fields.weight);
+      const style = parseStyle(upload.fields.style);
+      const id = randomUUID();
+      const filename = `${id}.${FONT_EXT[format]}`;
+      await store.write(fontPath(filename), upload.data);
+      try {
+        const font = await repo.addFont({ id, family, weight, style, format, filename, size: upload.data.length });
+        return reply.code(201).send(presentFont(font));
+      } catch (err) {
+        await store.remove(fontPath(filename)).catch(() => undefined);
+        throw err;
+      }
+    });
+
+    app.delete('/fonts/:id', { onRequest: auth.write }, async (request, reply) => {
+      const font = await repo.deleteFont(uuidParam(request.params, 'id'));
+      if (!font) throw new HttpError(404, 'NotFound', 'Font not found');
+      await store.remove(fontPath(font.filename)).catch((err) => request.log.warn({ err }, 'could not remove font'));
+      return reply.code(204).send();
+    });
+  };
+}

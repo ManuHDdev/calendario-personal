@@ -43,6 +43,9 @@
 #   vine-resenas frontend →  :5193
 #   PostgreSQL          →  :5447   (vine-resenas)
 #   simuladores frontend  →  :5194  (sin backend)
+#   manuales backend      →  :3019
+#   manuales frontend     →  :5196
+#   PostgreSQL          →  :5448   (manuales)
 #   launcher (menú apps)  →  :5195  (/launcher/, proxeado por cada frontend)
 # ─────────────────────────────────────────────────────────────────────────────
 $ErrorActionPreference = "Stop"
@@ -76,6 +79,7 @@ function Cleanup {
   warn "  cd finanzas\infra; docker compose -f docker-compose.local.yml down"
   warn "  cd viajes\infra; docker compose -f docker-compose.local.yml down"
   warn "  cd vine-resenas\infra; docker compose -f docker-compose.local.yml down"
+  warn "  cd manuales\infra; docker compose -f docker-compose.local.yml down"
 }
 
 # Registrar cleanup al salir
@@ -166,6 +170,10 @@ docker compose -f docker-compose.local.yml up -d
 
 info "PostgreSQL (vine-resenas :5447)..."
 Set-Location (Join-Path $SCRIPT_DIR "vine-resenas\infra")
+docker compose -f docker-compose.local.yml up -d
+
+info "PostgreSQL (manuales :5448)..."
+Set-Location (Join-Path $SCRIPT_DIR "manuales\infra")
 docker compose -f docker-compose.local.yml up -d
 
 Set-Location $SCRIPT_DIR
@@ -326,6 +334,18 @@ do {
   Write-Host -NoNewline "."; Start-Sleep -Seconds 2
 } while ($true)
 Write-Host ""; info "  ✓ PostgreSQL (vine-resenas) listo."
+
+# ── 5m. Esperar a PostgreSQL (manuales) ─────────────────────────
+info "PostgreSQL manuales..."
+$retries = 30
+do {
+  $r = docker compose -f "$SCRIPT_DIR\manuales\infra\docker-compose.local.yml" exec -T manuales-db pg_isready -U manuales -d manuales 2>$null
+  if ($LASTEXITCODE -eq 0) { break }
+  $retries--
+  if ($retries -le 0) { err "PostgreSQL (manuales) no arrancó." }
+  Write-Host -NoNewline "."; Start-Sleep -Seconds 2
+} while ($true)
+Write-Host ""; info "  ✓ PostgreSQL (manuales) listo."
 
 # ── 6. Esperar a Keycloak ────────────────────────────────────────────────────
 info "Keycloak (puede tardar ~30s la primera vez)..."
@@ -525,6 +545,17 @@ StartBackground "vine-resenas-backend    :3018" "vine-resenas-backend.log" `
      KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs";
      CORS_ORIGIN="http://localhost:5193" }
 
+# Manuales backend
+EnsureDeps (Join-Path $SCRIPT_DIR "manuales\backend")
+StartBackground "manuales-backend        :3019" "manuales-backend.log" `
+  (Join-Path $SCRIPT_DIR "manuales\backend") `
+  "npm run dev" `
+  @{ PORT="3019"; MANUALES_DB_HOST="localhost"; MANUALES_DB_PORT="5448";
+     MANUALES_DB_NAME="manuales"; MANUALES_DB_USER="manuales"; MANUALES_DB_PASSWORD="manuales123";
+     DATA_DIR=(Join-Path $SCRIPT_DIR "manuales\backend\data");
+     KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs";
+     CORS_ORIGIN="http://localhost:5196" }
+
 # Calendario backend (Spring Boot) — solo si hay Maven; su ausencia no debe
 # tumbar las demás subapps Node.
 if ($HAS_MVN) {
@@ -600,6 +631,10 @@ StartBackground "viajes-frontend    :5192" "viajes-frontend.log" `
 EnsureDeps (Join-Path $SCRIPT_DIR "vine-resenas\frontend")
 StartBackground "vine-resenas-frontend    :5193" "vine-resenas-frontend.log" `
   (Join-Path $SCRIPT_DIR "vine-resenas\frontend") "npm run dev"
+
+EnsureDeps (Join-Path $SCRIPT_DIR "manuales\frontend")
+StartBackground "manuales-frontend        :5196" "manuales-frontend.log" `
+  (Join-Path $SCRIPT_DIR "manuales\frontend") "npm run dev"
 
 EnsureDeps (Join-Path $SCRIPT_DIR "simuladores\frontend")
 StartBackground "simuladores-frontend     :5194" "simuladores-frontend.log" `
@@ -702,6 +737,10 @@ Write-Host "  Vine Resenas" -ForegroundColor Cyan
 Write-Host "    Frontend         ->  http://localhost:5193/vine-resenas/"
 Write-Host "    Backend health   ->  http://localhost:3018/vine-resenas/api/health"
 Write-Host "    API de Claude (/v1) en local: Authorization: Bearer local-dev-vine-token" -ForegroundColor Yellow
+Write-Host ""
+Write-Host "  Manuales" -ForegroundColor Cyan
+Write-Host "    Frontend         ->  http://localhost:5196/manuales/"
+Write-Host "    Backend health   ->  http://localhost:3019/manuales/api/health"
 Write-Host ""
 Write-Host "  Simuladores (sin backend, simulaciones en el navegador)" -ForegroundColor Cyan
 Write-Host "    Frontend         ->  http://localhost:5194/simuladores/"

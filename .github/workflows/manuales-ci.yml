@@ -1,0 +1,132 @@
+name: CI/CD Manuales
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'manuales/**'
+      - '.github/workflows/manuales-ci.yml'
+
+jobs:
+  lint-and-build-backend:
+    name: Manuales · Build backend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install & build
+        working-directory: manuales/backend
+        run: npm ci && npm run build
+
+      # Cubre el ciclo de vida de los enlaces publicos, el control de roles,
+      # la validacion de imagenes/fuentes por magic bytes y el esquema. Los tests no
+      # dependen de la base de datos para que CI los pueda correr.
+      - name: Test
+        working-directory: manuales/backend
+        run: npm test
+
+  lint-and-build-frontend:
+    name: Manuales · Build frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install & build
+        working-directory: manuales/frontend
+        run: npm ci && npm run build
+
+      - name: Test
+        working-directory: manuales/frontend
+        run: npm test --if-present
+
+  docker-build-and-push:
+    name: Manuales · Docker build & push
+    runs-on: ubuntu-latest
+    needs: [lint-and-build-backend, lint-and-build-frontend]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set lowercase owner
+        run: echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Build & push manuales-backend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./manuales/backend
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/manuales-backend:latest
+            ghcr.io/${{ env.OWNER }}/manuales-backend:${{ github.sha }}
+
+      - name: Build & push manuales-frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./manuales/frontend
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/manuales-frontend:latest
+            ghcr.io/${{ env.OWNER }}/manuales-frontend:${{ github.sha }}
+
+  deploy:
+    name: Deploy · Manuales VPS
+    runs-on: ubuntu-latest
+    needs: docker-build-and-push
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Copiar docker-compose e init.sql al VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: 87.216.88.165
+          port: 2269
+          username: manu
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "manuales/infra/docker-compose.prod.yml,manuales/infra/init.sql"
+          target: /home/manu/manuales
+          strip_components: 2
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: 87.216.88.165
+          port: 2269
+          username: manu
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -e
+
+            cd /home/manu/manuales
+
+            docker compose -f docker-compose.prod.yml pull manuales-backend manuales-frontend
+            docker compose -f docker-compose.prod.yml up -d manuales-db manuales-backend manuales-frontend
+            docker compose -f docker-compose.prod.yml ps
+
+            # El bloque `location /manuales/` de nginx/calendario.conf lo publica
+            # y recarga el job `Deploy · VPS` de ci.yml (copia calendario.conf al
+            # servidor en cada push a main), no este workflow.

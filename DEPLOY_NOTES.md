@@ -392,3 +392,55 @@ se despliega a mano con `./scripts/deploy.sh`.
 
 Abrir 2-3 subapps (p. ej. `/panel/`, `/storage/`, `/trader/`) en claro y oscuro: el
 panel debe verse igual en todas, opaco, con la app actual resaltada.
+
+## `manuales` — nueva subapp (manuales con editor tipo Word y enlaces públicos)
+
+Subapp nueva: backend Fastify + PostgreSQL + frontend estático. Contenedores
+`manuales-db`, `manuales-backend` (puerto 3019 solo dentro de `calendario-net`) y
+`manuales-frontend` (imágenes `ghcr.io/manuhddev/manuales-backend|frontend`). UI en
+`/manuales/`, página pública de solo lectura en `/manuales/p/<token>`.
+
+### 1. `/home/manu/manuales/.env` en el VPS (ANTES del primer merge)
+
+El workflow solo copia `docker-compose.prod.yml` + `init.sql`; sin `.env` el
+`docker compose up` falla con "falta MANUALES_...".
+
+```bash
+mkdir -p /home/manu/manuales
+cat > /home/manu/manuales/.env <<EOF2
+MANUALES_DB_NAME=manuales
+MANUALES_DB_USER=manuales
+MANUALES_DB_PASSWORD=$(openssl rand -hex 24)
+EOF2
+chmod 600 /home/manu/manuales/.env
+```
+
+### 2. Roles de Keycloak
+
+Ejecutar `bash scripts/keycloak-update-realm.sh` contra producción: crea
+`manuales_admin` / `manuales_invitado` y asigna `manuales_admin` a `propietario`
+(gotchas habituales: CRLF en el script, `node` fuera del PATH de SSH, puerto de
+Keycloak sin publicar). Después cerrar sesión y volver a entrar para que el token
+lleve el rol. Sin el rol, la app muestra "Acceso denegado" (el launcher tampoco la
+enseña salvo a `admin`).
+
+### 3. Desplegar (lo hace `manuales-ci.yml` al mergear a `main`)
+
+Primera vez: los paquetes GHCR nuevos pueden nacer privados; si el `pull` falla con
+`denied`, darles acceso igual que al resto. Comprobación:
+
+```bash
+docker exec manuales-backend node -e "require('http').get('http://localhost:3019/manuales/api/health', r => console.log(r.statusCode))"
+docker compose -f /home/manu/manuales/docker-compose.prod.yml ps
+```
+
+### 4. nginx y launcher
+
+El bloque `location /manuales/` de `nginx/calendario.conf` lo publica el job
+`Deploy · VPS` de `ci.yml` en el mismo merge (no copiar el fichero a mano). La
+entrada del menú la despliega `launcher-ci.yml`. Verificar: crear un manual, generar
+un enlace, abrirlo en una ventana privada (sin sesión), revocarlo y comprobar que
+pasa a "Este enlace no existe o ha sido revocado".
+
+- Respaldar los volúmenes `manuales_pgdata` y `manuales_data`.
+- No regenerar `MANUALES_DB_PASSWORD` si la base ya existe.

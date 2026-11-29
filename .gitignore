@@ -26,6 +26,7 @@ storage/backend/.test-storage/
 gastos/backend/data/
 paraisos/backend/data/
 vine-resenas/backend/data/
+manuales/backend/data/
 
 # OS
 .DS_Store

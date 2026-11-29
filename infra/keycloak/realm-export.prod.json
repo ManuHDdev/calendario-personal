@@ -136,6 +136,20 @@
         "composite": false,
         "clientRole": false,
         "containerId": "calendario"
+      },
+      {
+        "name": "manuales_admin",
+        "description": "Administrador de Manuales — crear, editar y compartir manuales, subir imágenes y fuentes",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
+      },
+      {
+        "name": "manuales_invitado",
+        "description": "Invitado de Manuales — solo lectura de los manuales",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
       }
     ],
     "client": {

@@ -1,0 +1,23 @@
+services:
+  manuales-db:
+    image: postgres:15
+    container_name: manuales-db-local
+    ports:
+      - "5448:5432"
+    environment:
+      POSTGRES_DB: manuales
+      POSTGRES_USER: manuales
+      POSTGRES_PASSWORD: manuales123
+    volumes:
+      - manuales_local_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U manuales -d manuales"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  manuales_local_data:

@@ -1,0 +1,73 @@
+# Las variables sin valor por defecto posible van con `:?` para que un .env
+# incompleto falle con un mensaje claro en vez de un "manuales-db is unhealthy"
+# que no dice nada. El .env del VPS (/home/manu/manuales/.env) se crea A MANO
+# antes del primer despliegue (ver DEPLOY_NOTES.md).
+#
+# Datos: las imágenes y las fuentes subidas viven en el volumen con nombre
+# `manuales_data` (montado en /data del backend: <DATA_DIR>/images/<manual>/<id>.<ext>
+# y <DATA_DIR>/fonts/<id>.<ext>). Hay que incluirlo en las copias de seguridad
+# junto con `manuales_pgdata`.
+networks:
+  calendario-net:
+    external: true
+    name: calendario-net
+
+services:
+  manuales-db:
+    image: postgres:15
+    container_name: manuales-db
+    environment:
+      POSTGRES_DB:       "${MANUALES_DB_NAME:?falta MANUALES_DB_NAME en /home/manu/manuales/.env (ver DEPLOY_NOTES.md)}"
+      POSTGRES_USER:     "${MANUALES_DB_USER:?falta MANUALES_DB_USER en /home/manu/manuales/.env (ver DEPLOY_NOTES.md)}"
+      POSTGRES_PASSWORD: "${MANUALES_DB_PASSWORD:?falta MANUALES_DB_PASSWORD en /home/manu/manuales/.env (ver DEPLOY_NOTES.md)}"
+    volumes:
+      - manuales_pgdata:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MANUALES_DB_USER:?falta MANUALES_DB_USER} -d ${MANUALES_DB_NAME:?falta MANUALES_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - calendario-net
+
+  manuales-backend:
+    image: ghcr.io/manuhddev/manuales-backend:latest
+    container_name: manuales-backend
+    environment:
+      PORT:                 3019
+      MANUALES_DB_HOST:     manuales-db
+      MANUALES_DB_NAME:     "${MANUALES_DB_NAME:?falta MANUALES_DB_NAME en /home/manu/manuales/.env}"
+      MANUALES_DB_USER:     "${MANUALES_DB_USER:?falta MANUALES_DB_USER en /home/manu/manuales/.env}"
+      MANUALES_DB_PASSWORD: "${MANUALES_DB_PASSWORD:?falta MANUALES_DB_PASSWORD en /home/manu/manuales/.env}"
+      KEYCLOAK_CERTS_URL:   ${KEYCLOAK_CERTS_URL:-http://calendario-keycloak:8080/keycloak/realms/calendario/protocol/openid-connect/certs}
+      CORS_ORIGIN:          ${CORS_ORIGIN:-https://elbunkerdelingeniero.duckdns.org}
+      DATA_DIR:             /data
+      NODE_ENV:             production
+    volumes:
+      - manuales_data:/data
+    depends_on:
+      manuales-db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3019/manuales/api/health', r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    networks:
+      - calendario-net
+
+  manuales-frontend:
+    image: ghcr.io/manuhddev/manuales-frontend:latest
+    container_name: manuales-frontend
+    depends_on:
+      - manuales-backend
+    restart: unless-stopped
+    networks:
+      - calendario-net
+
+volumes:
+  manuales_pgdata:
+  manuales_data:
