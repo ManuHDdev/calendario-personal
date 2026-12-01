@@ -44,6 +44,7 @@ import GuestPage from './GuestPage';
 const TOKEN = 'A'.repeat(43);
 const view = (over = {}) => ({
   titulo: 'Cable USB',
+  asin: 'B0TEST1234',
   thumbnail_url: null,
   feedback: 'Va bien',
   media: [{ filename: '1-a.jpg', type: 'photo' as const, size: 3, url: `/vine-resenas/api/guest/${TOKEN}/media/1-a.jpg` }],
@@ -75,6 +76,25 @@ describe('GuestPage', () => {
     expect(kc.init).not.toHaveBeenCalled();
     expect(kc.login).not.toHaveBeenCalled();
     expect(kc.updateToken).not.toHaveBeenCalled();
+  });
+
+  it('links to the Amazon listing safely and never leaks the page URL as referrer', async () => {
+    vi.mocked(guest.getGuestView).mockResolvedValue(view());
+    render(<GuestPage token={TOKEN} />);
+    const link = await screen.findByRole('link', { name: 'Ver el anuncio en Amazon' });
+    expect(link).toHaveAttribute('href', 'https://www.amazon.es/dp/B0TEST1234');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(kc.init).not.toHaveBeenCalled();
+  });
+
+  it('renders no Amazon link when the ASIN is malformed', async () => {
+    vi.mocked(guest.getGuestView).mockResolvedValue(view({ asin: 'bad asin' }));
+    render(<GuestPage token={TOKEN} />);
+    expect(await screen.findByRole('heading', { name: 'Cable USB' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Amazon/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Ver el anuncio en Amazon')).not.toBeInTheDocument();
   });
 
   it('shows the same invalid-link state for 404', async () => {

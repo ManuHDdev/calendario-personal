@@ -130,6 +130,8 @@ Security model:
   and no query string; nginx has `access_log off` for `/vine-resenas/` (and `/vine-resenas/c/` in the frontend image).
 - Unknown, malformed, expired and revoked tokens all give the same `404 NotFound`. A valid link whose product is
   already `publicado` gives `410 LinkClosed`; creating a link for a published product is a 409.
+- The guest page links to the product's Amazon.es listing (`target=_blank`, `noopener noreferrer`, `referrerPolicy=no-referrer`
+  so the token never reaches Amazon); the response exposes only the public `asin` for it, nothing else about the product.
 - A guest never sees stars, state, reviews, the owner's feedback, other products, or any owner media except the
   cover photo (the first owner photo). Guest text goes to `vine_products.guest_feedback`, a separate column: it never
   overwrites `feedback`. The owner UI shows it read-only with an "Añadir a mi feedback" button; `GET /v1/products` includes

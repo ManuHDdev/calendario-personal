@@ -78,6 +78,7 @@ export interface CreatedGuestLink {
 /** What the public guest page may see. */
 export interface GuestView {
   titulo: string;
+  asin: string;
   thumbnail_url: string | null;
   feedback: string;
   media: { filename: string; type: MediaType; size: number; url: string }[];
