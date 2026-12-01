@@ -46,7 +46,7 @@ function presentGuestMedia(token: string, m: Pick<MediaRow, 'filename' | 'type' 
  * existing nginx /vine-resenas/ and /vine-resenas/api/ locations (both access_log off) already cover it.
  * The secret is the token in the path: 256 random bits, only its SHA-256 is stored. Every failure to resolve
  * it (unknown, malformed, expired, revoked) is the same 404. Nothing but the product title, a cover photo,
- * the guest's own text and the guest's own uploads is exposed: no stars, state, reviews or owner media.
+ * the product's public ASIN, the guest's own text and the guest's own uploads is exposed: no stars, state, reviews or owner media.
  */
 export function guestRoutes(deps: AppDeps, limits: GuestRateLimits = DEFAULT_GUEST_LIMITS) {
   const { repo } = deps;
@@ -85,6 +85,8 @@ export function guestRoutes(deps: AppDeps, limits: GuestRateLimits = DEFAULT_GUE
       const own = product.media.filter((m) => m.uploaded_via_guest_link_id === link.id);
       return {
         titulo: product.titulo || product.asin,
+        // Public Amazon info, exposed so the guest can open the listing. Nothing else about the product.
+        asin: product.asin,
         thumbnail_url: cover ? presentGuestMedia(token, cover).url : null,
         feedback: product.guest_feedback,
         media: own.map((m) => presentGuestMedia(token, m)),

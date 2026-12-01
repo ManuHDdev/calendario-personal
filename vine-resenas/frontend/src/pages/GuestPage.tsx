@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAutosave } from '../hooks/useAutosave';
+import { amazonUrl } from '../lib/amazon';
+import AsinLink from '../components/AsinLink';
 import { compressImage } from '../lib/compress';
 import {
   GuestApiError,
@@ -127,6 +129,13 @@ export function GuestBody({ token, view, reload }: { token: string; view: GuestV
     <main className="guest-page">
       <header>
         <h1>{view.titulo}</h1>
+        {amazonUrl(view.asin) && (
+          <p>
+            <AsinLink asin={view.asin} className="guest-page__amazon">
+              Ver el anuncio en Amazon
+            </AsinLink>
+          </p>
+        )}
         <p className="muted">Cuéntanos qué te ha parecido y, si quieres, sube fotos o un vídeo.</p>
       </header>
 

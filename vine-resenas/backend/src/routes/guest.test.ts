@@ -150,7 +150,7 @@ describe('owner endpoints: create / list / revoke', () => {
 });
 
 describe('public guest endpoints', () => {
-  it('needs no auth and exposes only title, cover, own feedback, own media', async () => {
+  it('needs no auth and exposes only title, ASIN, cover, own feedback, own media', async () => {
     await repo.addMedia({ asin: ASIN, filename: '1-owner.jpg', type: 'photo', size: 1 });
     const { token } = await newLink();
     const res = await app.inject({ url: `${GUEST}/${token}` });
@@ -160,9 +160,11 @@ describe('public guest endpoints', () => {
     expect(body.thumbnail_url).toBe(`${GUEST}/${token}/media/1-owner.jpg`);
     expect(body.media).toEqual([]);
     expect(body.limits).toEqual({ maxFiles: MAX_GUEST_FILES, used: 0 });
-    for (const secret of ['privado', 'SECRETO', 'estrellas', 'estado', ASIN]) {
+    expect(body.asin).toBe(ASIN);
+    for (const secret of ['privado', 'SECRETO', 'estrellas', 'estado', 'resena_resumida', 'resena_generada']) {
       expect(res.body).not.toContain(secret);
     }
+    expect(Object.keys(body).sort()).toEqual(['asin', 'expiresAt', 'feedback', 'limits', 'media', 'thumbnail_url', 'titulo']);
     expect(res.headers['cache-control']).toBe('no-store');
     expect(repo.links[0].last_used_at).not.toBeNull();
   });
