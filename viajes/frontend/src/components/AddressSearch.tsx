@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { searchAddress } from '../services/api';
 import { PLACE_TYPE_META } from '../lib/format';
 import { formatViewbox, hitKind, hitName, hitSubtitle, nextIndex, type ListKey, type MapBounds } from '../lib/addressSearch';
@@ -26,8 +26,9 @@ export default function AddressSearch({ onPick, placeholder = 'Buscar lugar o di
   const optionId = (i: number) => `${listId}-opt-${i}`;
   const open = !!results && results.length > 0;
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  // Not a <form>: this component lives inside PlaceForm's <form>, and nested forms are
+  // invalid HTML (the inner submit fell through to a native navigation / the outer form).
+  const submit = async () => {
     if (loading || query.trim().length < 2) return;
     setLoading(true);
     setError('');
@@ -73,15 +74,25 @@ export default function AddressSearch({ onPick, placeholder = 'Buscar lugar o di
     }
   };
 
+  const onInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Enter must never reach the surrounding place form (it would try to save the place).
+    if (e.key === 'Enter' && !(open && active >= 0)) {
+      e.preventDefault();
+      void submit();
+      return;
+    }
+    onKeyDown(e);
+  };
+
   return (
     <div className="address-search">
-      <form onSubmit={submit} className="address-search-form" role="search">
+      <div className="address-search-form" role="search">
         <input
           ref={inputRef}
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={onKeyDown}
+          onKeyDown={onInputKeyDown}
           placeholder={placeholder}
           aria-label="Buscar lugar o dirección"
           role="combobox"
@@ -90,10 +101,10 @@ export default function AddressSearch({ onPick, placeholder = 'Buscar lugar o di
           aria-autocomplete="list"
           aria-activedescendant={open && active >= 0 ? optionId(active) : undefined}
         />
-        <button type="submit" className="btn-secondary" disabled={loading || query.trim().length < 2}>
+        <button type="button" onClick={() => void submit()} className="btn-secondary" disabled={loading || query.trim().length < 2}>
           {loading ? 'Buscando…' : 'Buscar'}
         </button>
-      </form>
+      </div>
       <div aria-live="polite">
         {error && <p className="form-error">{error}</p>}
         {loading && <p className="empty-hint">Buscando…</p>}
