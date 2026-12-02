@@ -282,3 +282,13 @@ textarea { resize: vertical; }
   .trip-map-wrap { height: 52vh; height: 52dvh; min-height: 320px; flex: none; position: sticky; top: 56px; z-index: 5; }
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* Google Maps link */
+.maps-link { display: inline-flex; align-items: center; gap: 4px; color: var(--accent); font-size: 13px; text-decoration: none; border-radius: var(--radius-sm); }
+.maps-link:hover { text-decoration: underline; }
+.maps-link--icon { width: 28px; height: 28px; justify-content: center; flex-shrink: 0; font-size: 14px; text-decoration: none; color: var(--text-secondary); }
+.maps-link--icon:hover { background: var(--bg-secondary); color: var(--accent); text-decoration: none; }
+.maps-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.detail-actions .maps-link { padding: 6px 4px; }
+.stop-row { display: flex; align-items: center; gap: 2px; }
+.stop-row .stop { flex: 1; min-width: 0; }
