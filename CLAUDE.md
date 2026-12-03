@@ -2092,6 +2092,8 @@ Calendario/viajes/ dentro del monorepo elbunkerdelingeniero.
 ### Qué hace
 Un viaje agrupa lugares de tipo `alojamiento`, `interes`, `comida` u `otro`, añadidos haciendo clic en el mapa o buscando una dirección. Cada lugar admite notas, URL, coste, casilla de visitado y, opcionalmente, fecha/hora/duración de visita; los alojamientos llevan entrada/salida en vez de fecha de visita (puede haber varios por viaje). Sin fecha → lista de "pendientes". Pestañas: Lugares (arrastrar y soltar, también entre días, o botones subir/bajar), Itinerario (por día: tramos, km y tiempo totales y ruta dibujada; cada día sale y vuelve al alojamiento de esa noche), Medir (dos lugares o matriz de hasta 10), Resumen (contadores, exportar GPX y .ics). "Alojamiento más cercano" en el detalle de cada lugar.
 
+Enlace a Google Maps: cada lugar (lista, detalle e itinerario) tiene un enlace "Abrir en Google Maps" (`lib/googleMaps.ts`, sin API key).
+
 ### Distancias (IMPORTANTE)
 Siempre hay distancia en línea recta (haversine, instantánea, en cliente y servidor). La de carretera sale de OSRM, cacheada, una única petición por día (todos los waypoints). Si OSRM falla, expira (6 s) o devuelve error, el backend responde con haversine + duración estimada y `approx: true`; la UI antepone "~". Lo aproximado NUNCA se cachea.
 

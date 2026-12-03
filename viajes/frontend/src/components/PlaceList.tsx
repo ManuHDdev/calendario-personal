@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { PLACE_TYPE_META, formatCost, formatDay, formatDate } from '../lib/format';
 import { computeMove, computeReorder, type PlaceGroups, type ReorderRequest } from '../lib/grouping';
+import MapsLink from './MapsLink';
 import type { Place } from '../types';
 
 interface Props {
@@ -65,6 +66,7 @@ export default function PlaceList({ groups, selectedId, onSelect, canWrite, onRe
             {p.cost != null && ` · ${formatCost(p.cost)}`}
           </span>
         </button>
+        <MapsLink place={p} />
         <label className="place-visited" title={p.visited ? 'Visitado' : 'Marcar como visitado'}>
           <input type="checkbox" checked={p.visited} disabled={!canWrite} onChange={() => onToggleVisited(p)} aria-label={`Visitado: ${p.name}`} />
         </label>

@@ -8,6 +8,7 @@ import {
   formatDistance,
   formatDuration,
 } from '../lib/format';
+import MapsLink from './MapsLink';
 import type { Itinerary, ItineraryDay, Place, Profile } from '../types';
 import type { MapRoute } from './TripMap';
 
@@ -145,10 +146,13 @@ export default function ItineraryPanel({ tripId, reloadKey, selectedId, onSelect
                         &darr; {approxPrefix(day.approx)}{formatDistance(leg.distanceM)} · {approxPrefix(day.approx)}{formatDuration(leg.durationS)}
                       </div>
                     )}
-                    <button type="button" className={`stop${p.id === selectedId ? ' stop--selected' : ''}${isLodgingEnd ? ' stop--lodging' : ''}`} onClick={() => onSelect(p.id)}>
+                    <div className="stop-row">
+                      <button type="button" className={`stop${p.id === selectedId ? ' stop--selected' : ''}${isLodgingEnd ? ' stop--lodging' : ''}`} onClick={() => onSelect(p.id)}>
                       <span className="stop-time">{p.startTime ?? ''}</span>
                       <span className="stop-name">{p.name}</span>
                     </button>
+                      <MapsLink place={p} />
+                    </div>
                   </li>
                 );
               })}

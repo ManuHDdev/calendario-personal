@@ -24,6 +24,7 @@ GPX / calendar export.
   starts (and optionally ends) at the lodging covering that night.
 - **Measure tab**: pick two places for straight-line + road distance, or up to 10
   for a distance matrix.
+- **Google Maps link** on every place (list, detail and itinerary): opens the place in Maps, searched by name around its coordinates; no API key.
 - **Nearest lodging** for any place, ranked by straight-line distance, with road
   distance for the closest three on demand.
 - **Summary tab**: counts by type, visited, scheduled/pending, total cost, km; export

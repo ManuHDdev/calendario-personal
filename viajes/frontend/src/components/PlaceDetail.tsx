@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getNearestLodging } from '../services/api';
 import { PLACE_TYPE_META, PROFILE_LABELS, approxPrefix, formatCost, formatDate, formatDay, formatDistance, formatDuration } from '../lib/format';
+import MapsLink from './MapsLink';
 import type { NearestLodging, Place, Profile } from '../types';
 
 interface Props {
@@ -76,6 +77,7 @@ export default function PlaceDetail({ tripId, place, canWrite, onEdit, onDelete,
       </label>
 
       <div className="detail-actions">
+        <MapsLink place={place} variant="text" />
         <button type="button" className="btn-secondary" onClick={onMeasureFrom}>Medir desde aquí</button>
         {!isLodging && (
           <button type="button" className="btn-secondary" onClick={() => void loadNearest(false)} disabled={loading}>
