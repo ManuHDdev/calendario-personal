@@ -11,6 +11,7 @@ import { replaceImageId, selectedImage } from '../editor/imageNodes';
 import { buildExtensions } from '../editor/extensions';
 import { SYSTEM_FONTS, customFontOptions, ensureFontStylesheet, type FontOption } from '../editor/fonts';
 import { contentItemIds, createItemController } from '../editor/itemCard';
+import { TickTracker, withFlag } from '../items/tickSync';
 import Toolbar from '../editor/Toolbar';
 import { formatDate } from '../lib/format';
 import { createSaver, versionedSave, type SaveStatus } from '../lib/saver';
@@ -131,6 +132,7 @@ function Editor({ manual }: { manual: Manual }) {
 
   // Checklist ticks live server-side (not in the content), so ticking never races content saves.
   const toggleCheck = useRef<(itemId: string, checked: boolean) => void>(() => undefined);
+  const ticks = useRef(new TickTracker());
   const items = useMemo(
     () => createItemController({ kind: manual.kind }, (itemId, checked) => toggleCheck.current(itemId, checked)),
     [manual.kind],
@@ -138,15 +140,14 @@ function Editor({ manual }: { manual: Manual }) {
   useEffect(() => items.setChecks(checks), [items, checks]);
   toggleCheck.current = async (itemId, checked) => {
     setItemError(null);
-    setChecks((c) => {
-      const next = { ...c };
-      if (checked) next[itemId] = true;
-      else delete next[itemId];
-      return next;
-    });
+    // Optimistic; each answer settles only its own item, and only if not ticked again since (TickTracker).
+    const seq = ticks.current.begin(itemId, checked);
+    setChecks((c) => withFlag(c, itemId, checked));
     try {
-      setChecks((await setItemCheck(manual.id, itemId, checked)).checks);
+      const { checks: server } = await setItemCheck(manual.id, itemId, checked);
+      if (ticks.current.finish(itemId, seq)) setChecks((c) => withFlag(c, itemId, server[itemId] === true));
     } catch (e) {
+      if (!ticks.current.finish(itemId, seq)) return;
       // An item added a moment ago is not in the saved content yet (404): save first.
       setItemError(
         e instanceof ApiError && e.status === 404
@@ -154,7 +155,7 @@ function Editor({ manual }: { manual: Manual }) {
           : 'No se pudo guardar el estado de la tarea.',
       );
       getChecks(manual.id)
-        .then((r) => setChecks(r.checks))
+        .then((r) => setChecks(ticks.current.overlay(r.checks)))
         .catch(() => undefined);
     }
   };
@@ -162,7 +163,7 @@ function Editor({ manual }: { manual: Manual }) {
   useEffect(() => {
     if (kind !== 'checklist') return;
     getChecks(manual.id)
-      .then((r) => setChecks(r.checks))
+      .then((r) => setChecks(ticks.current.overlay(r.checks)))
       .catch(() => setItemError('No se pudo cargar el estado de las tareas.'));
   }, [manual.id, kind]);
 

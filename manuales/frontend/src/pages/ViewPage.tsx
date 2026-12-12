@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import { ensureFontStylesheet } from '../editor/fonts';
 import ItemListView from '../items/ItemListView';
+import { TickTracker, withFlag } from '../items/tickSync';
 import { getChecks, getManual, imageSrc, setItemCheck } from '../services/api';
 import type { ItemFlags, Manual } from '../types';
 
@@ -15,29 +16,29 @@ export function OwnerReadView({ manual, canWrite }: { manual: Manual; canWrite: 
   const [checks, setChecks] = useState<ItemFlags>({});
   const [error, setError] = useState<string | null>(null);
   const isChecklist = manual.kind === 'checklist';
+  const ticks = useRef(new TickTracker());
 
   useEffect(() => {
     if (!isChecklist) return;
     getChecks(manual.id)
-      .then((r) => setChecks(r.checks))
+      .then((r) => setChecks(ticks.current.overlay(r.checks)))
       .catch(() => setError('No se pudo cargar el estado de las tareas'));
   }, [manual.id, isChecklist]);
 
   const toggle = useCallback(
     async (itemId: string, checked: boolean) => {
       setError(null);
-      setChecks((c) => {
-        const next = { ...c };
-        if (checked) next[itemId] = true;
-        else delete next[itemId];
-        return next;
-      });
+      // Optimistic; each answer settles only its own item, and only if not ticked again since (TickTracker).
+      const seq = ticks.current.begin(itemId, checked);
+      setChecks((c) => withFlag(c, itemId, checked));
       try {
-        setChecks((await setItemCheck(manual.id, itemId, checked)).checks);
+        const { checks: server } = await setItemCheck(manual.id, itemId, checked);
+        if (ticks.current.finish(itemId, seq)) setChecks((c) => withFlag(c, itemId, server[itemId] === true));
       } catch {
+        if (!ticks.current.finish(itemId, seq)) return;
         setError('No se pudo guardar el cambio');
         getChecks(manual.id)
-          .then((r) => setChecks(r.checks))
+          .then((r) => setChecks(ticks.current.overlay(r.checks)))
           .catch(() => undefined);
       }
     },

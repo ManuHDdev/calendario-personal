@@ -3,6 +3,7 @@ import ThemeToggle from '../components/ThemeToggle';
 import { ensureFontStylesheet } from '../editor/fonts';
 import { forgetSecret, loadSecrets, pruneSecrets, storeSecret } from '../items/claimSecrets';
 import ItemListView from '../items/ItemListView';
+import { TickTracker, withFlag } from '../items/tickSync';
 import { formatDate } from '../lib/format';
 import {
   claimItem,
@@ -34,6 +35,7 @@ export default function PublicPage({ token }: { token: string | null }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+  const ticks = useRef(new TickTracker());
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -44,7 +46,7 @@ export default function PublicPage({ token }: { token: string | null }) {
 
   const applyState = useCallback(
     (s: SharedItemState) => {
-      setState(s);
+      setState(s.checks ? { ...s, checks: ticks.current.overlay(s.checks) } : s);
       if (token && s.kind === 'gift_list') setSecrets(pruneSecrets(token, s.claims ?? {}));
     },
     [token],
@@ -131,12 +133,17 @@ export default function PublicPage({ token }: { token: string | null }) {
 
   async function toggleCheck(itemId: string, checked: boolean) {
     if (!token || !state) return;
-    // Optimistic: the box flips at once; the server's answer (or a refresh on error) settles it.
-    setState({ ...state, checks: { ...withoutKey(state.checks ?? {}, itemId), ...(checked ? { [itemId]: true as const } : {}) } });
+    // Optimistic: the box flips at once. Only this item is settled by the answer, and only if it was not
+    // ticked again meanwhile (see TickTracker): an older answer must never undo a newer tick.
+    const seq = ticks.current.begin(itemId, checked);
+    setState((s) => (s ? { ...s, checks: withFlag(s.checks ?? {}, itemId, checked) } : s));
     try {
       const checks = await setSharedCheck(token, itemId, checked);
-      setState((s) => (s ? { ...s, checks } : s));
+      if (ticks.current.finish(itemId, seq)) {
+        setState((s) => (s ? { ...s, checks: withFlag(s.checks ?? {}, itemId, checks[itemId] === true) } : s));
+      }
     } catch (e) {
+      if (!ticks.current.finish(itemId, seq)) return;
       notify(isRateLimited(e) ? TOO_MANY_CHANGES : 'No se pudo guardar el cambio.');
       await refresh();
     }
@@ -204,10 +211,4 @@ export default function PublicPage({ token }: { token: string | null }) {
       )}
     </div>
   );
-}
-
-function withoutKey<T extends Record<string, unknown>>(obj: T, key: string): T {
-  const next = { ...obj };
-  delete next[key];
-  return next;
 }

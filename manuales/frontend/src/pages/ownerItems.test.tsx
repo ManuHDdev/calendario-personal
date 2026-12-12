@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,6 +33,12 @@ const card = (itemId: string, text: string) => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 const summary = (id: string, title: string, kind: Manual['kind']) => ({ id, title, kind, created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z' });
+/** A promise resolved by hand, to control the order in which overlapping requests answer. */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
 const link = { id: 'l1', label: 'Familia', createdAt: '2026-12-01T10:00:00Z', revokedAt: null, lastUsedAt: null, active: true, allowCheck: false };
 
 beforeEach(() => {
@@ -100,6 +106,19 @@ describe('owner read view', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Marcar como hecha: Cargador' }));
     expect(api.setItemCheck).toHaveBeenCalledWith('m1', B, true);
     expect(await screen.findByText('2 / 2')).toBeInTheDocument();
+  });
+
+  it('overlapping ticks: an older answer does not undo a newer tick on another item', async () => {
+    vi.mocked(api.getChecks).mockResolvedValue({ checks: {} });
+    const first = deferred<{ checks: Record<string, true> }>();
+    const second = deferred<{ checks: Record<string, true> }>();
+    vi.mocked(api.setItemCheck).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    view({ ...summary('m1', 'Maleta', 'checklist'), content: doc });
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Pasaporte' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Marcar como hecha: Cargador' }));
+    await act(async () => second.resolve({ checks: { [B]: true } }));
+    await act(async () => first.resolve({ checks: { [A]: true } }));
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
   });
 
   it('a read-only user sees ticks but cannot change them', async () => {

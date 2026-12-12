@@ -41,6 +41,13 @@ const manual = (extra: Partial<SharedManual>): SharedManual => ({
 });
 const cardOf = (name: string) => screen.getByRole('region', { name });
 
+/** A promise resolved by hand, to control the order in which overlapping requests answer. */
+function deferred<T>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
@@ -183,6 +190,54 @@ describe('public checklist', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Libro' }));
     expect(pub.setSharedCheck).toHaveBeenCalledWith(TOKEN, B, true);
     await waitFor(() => expect(screen.getByText('2 / 3')).toBeInTheDocument());
+  });
+
+  it('overlapping ticks on different items: an older answer does not undo a newer tick', async () => {
+    vi.mocked(pub.getSharedManual).mockResolvedValue(list({ canCheck: true }));
+    const libro = deferred<Record<string, true>>();
+    const puzle = deferred<Record<string, true>>();
+    vi.mocked(pub.setSharedCheck).mockImplementation((_t, itemId) => (itemId === B ? libro.promise : puzle.promise));
+    render(<PublicPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Libro' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Marcar como hecha: Puzle' }));
+    expect(screen.getByText('3 / 3')).toBeInTheDocument();
+    // Puzle's answer arrives first; Libro's snapshot was taken before Puzle was stored and must not drop it.
+    await act(async () => puzle.resolve({ [A]: true, [C]: true }));
+    await act(async () => libro.resolve({ [A]: true, [B]: true }));
+    expect(screen.getByText('3 / 3')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Desmarcar: Puzle' })).toBeChecked();
+  });
+
+  it('overlapping ticks on the same item: the last click wins even if its answer comes first', async () => {
+    vi.mocked(pub.getSharedManual).mockResolvedValue(list({ canCheck: true }));
+    const first = deferred<Record<string, true>>();
+    const second = deferred<Record<string, true>>();
+    vi.mocked(pub.setSharedCheck).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    render(<PublicPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Libro' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Desmarcar: Libro' }));
+    await act(async () => second.resolve({ [A]: true }));
+    await act(async () => first.resolve({ [A]: true, [B]: true }));
+    expect(screen.getByRole('checkbox', { name: 'Marcar como hecha: Libro' })).not.toBeChecked();
+    expect(screen.getByText('1 / 3')).toBeInTheDocument();
+  });
+
+  it('a poll landing while a tick is in flight keeps the optimistic tick', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(pub.getSharedManual).mockResolvedValue(list({ canCheck: true }));
+    const tick = deferred<Record<string, true>>();
+    vi.mocked(pub.setSharedCheck).mockReturnValue(tick.promise);
+    vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'checklist', checks: { [A]: true }, canCheck: true });
+    render(<PublicPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Libro' }));
+    await act(async () => {
+      vi.advanceTimersByTime(POLL_MS);
+    });
+    await waitFor(() => expect(pub.getSharedState).toHaveBeenCalled());
+    expect(screen.getByRole('checkbox', { name: 'Desmarcar: Libro' })).toBeChecked();
+    await act(async () => tick.resolve({ [A]: true, [B]: true }));
+    expect(screen.getByText('2 / 3')).toBeInTheDocument();
+    vi.useRealTimers();
   });
 
   it('429 on a tick: says to slow down (not the generic error) and resyncs', async () => {
