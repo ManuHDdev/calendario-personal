@@ -50,6 +50,7 @@ Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect ??= () => rect;
 
 const cardEl = (itemId: string) => document.querySelector<HTMLElement>(`.ProseMirror [data-item-id="${itemId}"]`)!;
+const labelOf = (itemId: string) => cardEl(itemId).querySelector('.item-card__label')!.textContent;
 const checkOf = (itemId: string) => cardEl(itemId).querySelector<HTMLInputElement>('.item-card__check')!;
 
 async function open(kind: ManualKind) {
@@ -69,6 +70,38 @@ beforeEach(() => {
   vi.mocked(api.listFonts).mockResolvedValue([]);
   vi.mocked(api.getChecks).mockResolvedValue({ checks: {} });
   vi.mocked(api.setManualKind).mockImplementation(async (id, kind) => ({ id, kind }));
+});
+
+describe('editor: kind changes in-session', () => {
+  it('card node views follow the kind selector without a reload', async () => {
+    vi.mocked(api.getChecks).mockResolvedValue({ checks: { [B]: true } });
+    await open('gift_list');
+    expect(labelOf(A)).toBe('Regalo');
+    expect(checkOf(A).hidden).toBe(true);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tipo' }), { target: { value: 'checklist' } });
+    await waitFor(() => expect(labelOf(A)).toBe('Tarea'));
+    expect(api.setManualKind).toHaveBeenCalledWith('m1', 'checklist');
+    expect(checkOf(A).hidden).toBe(false);
+    // Ticks are loaded for the new kind and shown on the cards.
+    await waitFor(() => expect(checkOf(B).checked).toBe(true));
+    expect(cardEl(B)).toHaveClass('item-card--checked');
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tipo' }), { target: { value: 'manual' } });
+    await waitFor(() => expect(labelOf(A)).toBe('Elemento'));
+    expect(checkOf(B).hidden).toBe(true);
+    expect(cardEl(B)).not.toHaveClass('item-card--checked');
+  });
+
+  it('a failed kind change rolls the node views back', async () => {
+    vi.mocked(api.setManualKind).mockRejectedValue(new api.ApiError(500, 'boom'));
+    await open('gift_list');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Tipo' }), { target: { value: 'checklist' } });
+    expect(await screen.findByText('No se pudo cambiar el tipo.')).toBeInTheDocument();
+    expect(labelOf(A)).toBe('Regalo');
+    expect(checkOf(A).hidden).toBe(true);
+    expect(screen.getByRole('combobox', { name: 'Tipo' })).toHaveValue('gift_list');
+  });
 });
 
 describe('editor: checklist ticks', () => {

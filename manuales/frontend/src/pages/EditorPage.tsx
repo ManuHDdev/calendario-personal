@@ -133,10 +133,13 @@ function Editor({ manual }: { manual: Manual }) {
   // Checklist ticks live server-side (not in the content), so ticking never races content saves.
   const toggleCheck = useRef<(itemId: string, checked: boolean) => void>(() => undefined);
   const ticks = useRef(new TickTracker());
-  const items = useMemo(
-    () => createItemController({ kind: manual.kind }, (itemId, checked) => toggleCheck.current(itemId, checked)),
-    [manual.kind],
+  // Created ONCE per editor: the extension list (and so the editor) depends on it. Kind and ticks change
+  // in-session through the controller's store, which the card node views subscribe to; the `kind` state is
+  // the single source of truth and is pushed into the controller by the effect below.
+  const [items] = useState(() =>
+    createItemController({ kind: manual.kind }, (itemId, checked) => toggleCheck.current(itemId, checked)),
   );
+  useEffect(() => items.setKind(kind), [items, kind]);
   useEffect(() => items.setChecks(checks), [items, checks]);
   toggleCheck.current = async (itemId, checked) => {
     setItemError(null);
@@ -170,13 +173,11 @@ function Editor({ manual }: { manual: Manual }) {
   async function changeKind(next: ManualKind) {
     const prev = kind;
     setKind(next);
-    items.setKind(next);
     setItemError(null);
     try {
       await setManualKind(manual.id, next);
     } catch {
       setKind(prev);
-      items.setKind(prev);
       setItemError('No se pudo cambiar el tipo.');
     }
   }
