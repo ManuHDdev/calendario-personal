@@ -46,19 +46,30 @@ export async function getSharedState(token: string): Promise<SharedItemState> {
   return res.json() as Promise<SharedItemState>;
 }
 
-/** Reserves a gift. 409 = someone else got there first. Returns the secret needed to release it. */
-export async function claimItem(token: string, itemId: string): Promise<string> {
-  const res = await fetch(`${BASE}/${token}/items/${itemId}/claim`, { ...opts, method: 'POST' });
+/**
+ * Reserves a gift with an optional name (seen by the owner only after 2 weeks). 409 = someone else got there
+ * first. Returns the secret that lets this browser release it even through another link.
+ */
+export async function claimItem(token: string, itemId: string, name: string | null): Promise<string> {
+  const res = await fetch(`${BASE}/${token}/items/${itemId}/claim`, {
+    ...opts,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(name ? { name } : {}),
+  });
   if (!res.ok) throw await errorFrom(res);
   return ((await res.json()) as { claimSecret: string }).claimSecret;
 }
 
-/** Releases a reservation. The secret goes in a header, never in the URL. */
-export async function releaseItem(token: string, itemId: string, secret: string): Promise<void> {
+/**
+ * Releases a reservation: with this browser's secret (in a header, never in the URL) or, without one, because
+ * it was made through this same link.
+ */
+export async function releaseItem(token: string, itemId: string, secret?: string): Promise<void> {
   const res = await fetch(`${BASE}/${token}/items/${itemId}/claim`, {
     ...opts,
     method: 'DELETE',
-    headers: { 'X-Claim-Secret': secret },
+    ...(secret && { headers: { 'X-Claim-Secret': secret } }),
   });
   if (!res.ok) throw await errorFrom(res);
 }

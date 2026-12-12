@@ -51,10 +51,12 @@ export interface FontInfo {
   url: string;
 }
 
-/** Item state a link holder sees (gift_list: claims; checklist: checks + canCheck). */
+/** Item state a link holder sees (gift_list: claims + ownLinkClaims; checklist: checks + canCheck). */
 export interface SharedItemState {
   kind: ManualKind;
   claims?: ItemFlags;
+  /** Reservations made through the viewer's own link: any device using it may cancel them. */
+  ownLinkClaims?: ItemFlags;
   checks?: ItemFlags;
   canCheck?: boolean;
 }

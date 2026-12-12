@@ -113,10 +113,17 @@ export default function ShareLinks({ manualId, kind = 'manual', onClose }: Props
           cuando quieras.
         </p>
         {kind === 'gift_list' && (
-          <p className="muted small" data-testid="gift-help">
-            Quien tenga el enlace puede <strong>reservar</strong> regalos; los demás los verán como reservados. Tú no verás
-            qué se ha reservado ni quién (para no estropear la sorpresa). Si abres tú el enlace, verás las reservas.
-          </p>
+          <>
+            <p className="muted small" data-testid="gift-help">
+              Quien tenga el enlace puede <strong>reservar</strong> regalos; los demás los verán como reservados. Para no
+              estropear la sorpresa, las reservas se te muestran cuando pasan 2 semanas, con el enlace usado y el nombre
+              de quien reservó (si lo dio). Si abres tú el enlace, verás qué está reservado.
+            </p>
+            <p className="muted small" data-testid="gift-link-tip">
+              Consejo: crea un enlace por persona o grupo y ponle un nombre («Tía Ana», «Amigos»): es lo que verás
+              junto a cada reserva.
+            </p>
+          </>
         )}
         {kind === 'checklist' && (
           <p className="muted small">

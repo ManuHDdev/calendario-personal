@@ -40,6 +40,16 @@ const manual = (extra: Partial<SharedManual>): SharedManual => ({
   ...extra,
 });
 const cardOf = (name: string) => screen.getByRole('region', { name });
+/** Fills the reserve dialog (optionally replacing the name) and submits it. */
+async function confirmReserve(name?: string) {
+  const dialog = screen.getByRole('dialog');
+  const input = within(dialog).getByLabelText('Tu nombre (opcional)');
+  if (name !== undefined) {
+    await userEvent.clear(input);
+    if (name) await userEvent.type(input, name);
+  }
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Reservar' }));
+}
 
 /** A promise resolved by hand, to control the order in which overlapping requests answer. */
 function deferred<T>() {
@@ -61,7 +71,7 @@ describe('public gift list', () => {
     vi.mocked(pub.getSharedManual).mockResolvedValue(manual({ claims: { [B]: true, [C]: true } }));
     render(<PublicPage token={TOKEN} />);
 
-    expect(await screen.findByText(/queda guardada en este navegador/)).toBeInTheDocument();
+    expect(await screen.findByText(/cualquier dispositivo en el que abras este mismo enlace/)).toBeInTheDocument();
     await waitFor(() => expect(within(cardOf('Bicicleta')).getByRole('button', { name: 'Reservar: Bicicleta' })).toBeInTheDocument());
 
     const other = cardOf('Libro');
@@ -86,11 +96,11 @@ describe('public gift list', () => {
     render(<PublicPage token={TOKEN} />);
 
     await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Bicicleta' }));
-    expect(window.confirm).toHaveBeenCalled();
-    expect(pub.claimItem).toHaveBeenCalledWith(TOKEN, A);
+    await confirmReserve('Ana');
+    expect(pub.claimItem).toHaveBeenCalledWith(TOKEN, A, 'Ana');
     expect(loadSecrets(TOKEN)).toEqual({ [A]: SECRET });
     await waitFor(() => expect(within(cardOf('Bicicleta')).getByText('Lo has reservado tú')).toBeInTheDocument());
-    expect(screen.getByRole('status')).toHaveTextContent(/Solo puedes anularlo desde este navegador/);
+    expect(screen.getByRole('status')).toHaveTextContent(/desde cualquier dispositivo con este mismo enlace/);
 
     vi.mocked(pub.releaseItem).mockResolvedValue(undefined);
     vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'gift_list', claims: {} });
@@ -100,12 +110,59 @@ describe('public gift list', () => {
     await waitFor(() => expect(within(cardOf('Bicicleta')).getByRole('button', { name: 'Reservar: Bicicleta' })).toBeInTheDocument());
   });
 
-  it('does nothing when the confirmation is cancelled', async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
+  it('does nothing when the dialog is cancelled', async () => {
     vi.mocked(pub.getSharedManual).mockResolvedValue(manual({ claims: {} }));
     render(<PublicPage token={TOKEN} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Bicicleta' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('¿Reservar «Bicicleta»?');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(pub.claimItem).not.toHaveBeenCalled();
+  });
+
+  it('the reserve dialog: optional name, explained, validated, and remembered for next time', async () => {
+    vi.mocked(pub.getSharedManual).mockResolvedValue(manual({ claims: {} }));
+    vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'gift_list', claims: {} });
+    vi.mocked(pub.claimItem).mockResolvedValue(SECRET);
+    render(<PublicPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Bicicleta' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Nadie más lo verá. El dueño de la lista solo verá este enlace y tu nombre cuando pasen 2 semanas desde tu reserva.');
+    expect(within(dialog).getByLabelText('Tu nombre (opcional)')).toHaveValue('');
+
+    // Invalid: too long, or with invisible characters. Nothing is sent.
+    await confirmReserve('x'.repeat(61));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Como mucho 60 caracteres');
+    await confirmReserve('Ana\u202E');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('caracteres no permitidos');
+    expect(pub.claimItem).not.toHaveBeenCalled();
+
+    await confirmReserve('  Tía Ana  ');
+    expect(pub.claimItem).toHaveBeenCalledWith(TOKEN, A, 'Tía Ana');
+    expect(window.localStorage.getItem('manuales.claimerName')).toBe('Tía Ana');
+
+    // Next time it is prefilled; a blank name reserves without one.
+    await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Libro' }));
+    expect(within(screen.getByRole('dialog')).getByLabelText('Tu nombre (opcional)')).toHaveValue('Tía Ana');
+    await confirmReserve('');
+    expect(pub.claimItem).toHaveBeenLastCalledWith(TOKEN, B, null);
+  });
+
+  it('a reservation made through this link from another device shows as such and can be cancelled without a secret', async () => {
+    vi.mocked(pub.getSharedManual).mockResolvedValue(manual({ claims: { [A]: true, [B]: true }, ownLinkClaims: { [A]: true } }));
+    vi.mocked(pub.releaseItem).mockResolvedValue(undefined);
+    vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'gift_list', claims: { [B]: true }, ownLinkClaims: {} });
+    render(<PublicPage token={TOKEN} />);
+    const bici = await screen.findByRole('region', { name: 'Bicicleta' });
+    expect(within(bici).getByText('Reservado con este enlace')).toBeInTheDocument();
+    expect(bici).toHaveClass('item-card--mine');
+    // Through another link: plain "Reservado", nothing to cancel.
+    expect(within(cardOf('Libro')).getByText('Reservado')).toBeInTheDocument();
+    expect(within(cardOf('Libro')).queryByRole('button', { name: 'Anular reserva' })).toBeNull();
+
+    await userEvent.click(within(bici).getByRole('button', { name: 'Anular reserva' }));
+    expect(pub.releaseItem).toHaveBeenCalledWith(TOKEN, A, undefined);
+    await waitFor(() => expect(within(cardOf('Bicicleta')).getByRole('button', { name: 'Reservar: Bicicleta' })).toBeInTheDocument());
   });
 
   it('409: tells the user someone got there first and refreshes the state', async () => {
@@ -114,6 +171,7 @@ describe('public gift list', () => {
     vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'gift_list', claims: { [A]: true } });
     render(<PublicPage token={TOKEN} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Bicicleta' }));
+    await confirmReserve();
     expect(await screen.findByText(/se te ha adelantado/)).toBeInTheDocument();
     expect(pub.getSharedState).toHaveBeenCalledWith(TOKEN);
     await waitFor(() => expect(cardOf('Bicicleta')).toHaveClass('item-card--reserved'));
@@ -128,6 +186,7 @@ describe('public gift list', () => {
     vi.mocked(pub.releaseItem).mockRejectedValue(new pub.PublicApiError(429, 'Too many requests'));
     render(<PublicPage token={TOKEN} />);
     await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Libro' }));
+    await confirmReserve();
     expect(await screen.findByText(TOO_MANY_CHANGES)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Anular reserva' }));
     await waitFor(() => expect(pub.releaseItem).toHaveBeenCalled());

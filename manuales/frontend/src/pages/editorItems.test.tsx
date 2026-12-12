@@ -10,6 +10,7 @@ vi.mock('../services/api', async (orig) => {
     getManual: vi.fn(),
     listFonts: vi.fn(),
     getChecks: vi.fn(),
+    getRevealedClaims: vi.fn(),
     setItemCheck: vi.fn(),
     setManualKind: vi.fn(),
     saveManual: vi.fn(),
@@ -69,6 +70,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.listFonts).mockResolvedValue([]);
   vi.mocked(api.getChecks).mockResolvedValue({ checks: {} });
+  vi.mocked(api.getRevealedClaims).mockResolvedValue([]);
   vi.mocked(api.setManualKind).mockImplementation(async (id, kind) => ({ id, kind }));
 });
 
@@ -120,5 +122,27 @@ describe('editor: checklist ticks', () => {
     expect(checkOf(A).checked).toBe(true);
     expect(checkOf(B).checked).toBe(true);
     expect(screen.getByText('2 / 2')).toBeInTheDocument();
+  });
+});
+
+describe('editor: reservations revealed after 2 weeks', () => {
+  const badgeOf = (itemId: string) => cardEl(itemId).querySelector<HTMLElement>('.item-badge--revealed')!;
+
+  it('a gift list shows who reserved (and through which link) only for revealed claims', async () => {
+    const reservedAt = new Date(Date.now() - 18 * 86_400_000 - 60_000).toISOString();
+    vi.mocked(api.getRevealedClaims).mockResolvedValue([{ itemId: A, name: 'Ana', linkLabel: 'Tía Ana', linkRevoked: false, reservedAt }]);
+    await open('gift_list');
+    expect(api.getRevealedClaims).toHaveBeenCalledWith('m1');
+    await waitFor(() => expect(badgeOf(A).hidden).toBe(false));
+    expect(badgeOf(A).textContent).toBe('Reservado por Ana · enlace «Tía Ana» · hace 18 días');
+    expect(badgeOf(B).hidden).toBe(true);
+    expect(badgeOf(B).textContent).toBe('');
+  });
+
+  it('other kinds never ask for reservations', async () => {
+    await open('checklist');
+    await waitFor(() => expect(api.getChecks).toHaveBeenCalled());
+    expect(api.getRevealedClaims).not.toHaveBeenCalled();
+    expect(badgeOf(A).hidden).toBe(true);
   });
 });

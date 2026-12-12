@@ -1,3 +1,4 @@
+import type { RevealedClaim } from '../items/claimReveal';
 import keycloak from './keycloak';
 import type { CreatedShareLink, FontInfo, ItemFlags, Manual, ManualKind, ManualSummary, ShareLinkInfo } from '../types';
 
@@ -92,6 +93,8 @@ export const setItemCheck = (id: string, itemId: string, checked: boolean) =>
     method: 'PUT',
     body: JSON.stringify({ checked }),
   });
+/** Gift reservations at least 2 weeks old, with name and link (writers only). Younger ones never come back. */
+export const getRevealedClaims = (id: string) => request<RevealedClaim[]>(`/manuals/${id}/revealed-claims`);
 /** Wipes every gift reservation without revealing which there were. */
 export const clearClaims = (id: string) => request<void>(`/manuals/${id}/claims`, { method: 'DELETE' });
 /**

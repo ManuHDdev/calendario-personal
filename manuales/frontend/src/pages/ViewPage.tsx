@@ -4,19 +4,29 @@ import AppHeader from '../components/AppHeader';
 import { ensureFontStylesheet } from '../editor/fonts';
 import ItemListView from '../items/ItemListView';
 import { TickTracker, withFlag } from '../items/tickSync';
-import { getChecks, getManual, imageSrc, setItemCheck } from '../services/api';
+import { byItem, type RevealedClaim } from '../items/claimReveal';
+import { getChecks, getManual, getRevealedClaims, imageSrc, setItemCheck } from '../services/api';
 import type { ItemFlags, Manual } from '../types';
 
 /**
  * Owner-side read view of a manual (light, good on mobile). For a checklist it loads the ticks and lets
- * writers tick items. A gift list renders its cards WITHOUT any reservation state: the owner must never see
- * what was reserved (the owner API does not even expose it).
+ * writers tick items. For a gift list, writers see only reservations at least 2 weeks old (who and through
+ * which link); younger ones never reach the browser. Readers see no reservation state at all.
  */
 export function OwnerReadView({ manual, canWrite }: { manual: Manual; canWrite: boolean }) {
   const [checks, setChecks] = useState<ItemFlags>({});
   const [error, setError] = useState<string | null>(null);
   const isChecklist = manual.kind === 'checklist';
+  const showReveals = manual.kind === 'gift_list' && canWrite;
+  const [revealed, setRevealed] = useState<Record<string, RevealedClaim>>({});
   const ticks = useRef(new TickTracker());
+
+  useEffect(() => {
+    if (!showReveals) return;
+    getRevealedClaims(manual.id)
+      .then((list) => setRevealed(byItem(list)))
+      .catch(() => setError('No se pudieron cargar las reservas antiguas'));
+  }, [manual.id, showReveals]);
 
   useEffect(() => {
     if (!isChecklist) return;
@@ -54,6 +64,7 @@ export function OwnerReadView({ manual, canWrite }: { manual: Manual; canWrite: 
           resolveImageSrc={imageSrc}
           kind={manual.kind}
           checklist={isChecklist ? { checks, canCheck: canWrite, onToggle: (id, c) => void toggle(id, c) } : undefined}
+          revealed={showReveals ? revealed : undefined}
         />
       </article>
     </main>
