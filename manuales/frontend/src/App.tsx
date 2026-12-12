@@ -3,6 +3,7 @@ import { canWrite } from './lib/roles';
 import EditorPage from './pages/EditorPage';
 import FontsPage from './pages/FontsPage';
 import ListPage from './pages/ListPage';
+import ViewPage from './pages/ViewPage';
 import keycloak from './services/keycloak';
 
 export default function App() {
@@ -14,6 +15,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<ListPage canWrite={write} />} />
         <Route path="/m/:id" element={<EditorPage canWrite={write} />} />
+        <Route path="/m/:id/ver" element={<ViewPage canWrite={write} />} />
         {write && <Route path="/fuentes" element={<FontsPage />} />}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

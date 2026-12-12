@@ -1,8 +1,20 @@
 import type { JSONContent } from '@tiptap/core';
 
+export type ManualKind = 'manual' | 'gift_list' | 'checklist';
+
+export const KIND_LABEL: Record<ManualKind, string> = {
+  manual: 'Manual',
+  gift_list: 'Lista de regalos',
+  checklist: 'Lista de tareas',
+};
+
+/** `{ [itemId]: true }` — gift reservations or checklist ticks. */
+export type ItemFlags = Record<string, true>;
+
 export interface ManualSummary {
   id: string;
   title: string;
+  kind: ManualKind;
   created_at: string;
   updated_at: string;
 }
@@ -18,6 +30,8 @@ export interface ShareLinkInfo {
   revokedAt: string | null;
   lastUsedAt: string | null;
   active: boolean;
+  /** Checklists: link holders may tick items ("Permitir tachar"). */
+  allowCheck: boolean;
 }
 
 export interface CreatedShareLink extends ShareLinkInfo {
@@ -37,7 +51,15 @@ export interface FontInfo {
   url: string;
 }
 
-export interface SharedManual {
+/** Item state a link holder sees (gift_list: claims; checklist: checks + canCheck). */
+export interface SharedItemState {
+  kind: ManualKind;
+  claims?: ItemFlags;
+  checks?: ItemFlags;
+  canCheck?: boolean;
+}
+
+export interface SharedManual extends SharedItemState {
   title: string;
   content: JSONContent;
   updatedAt: string;

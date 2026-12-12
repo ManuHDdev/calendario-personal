@@ -4,6 +4,7 @@ import Link from '@tiptap/extension-link';
 import TextAlign from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import StarterKit from '@tiptap/starter-kit';
+import { ItemCard, ItemDocument, type ItemCardController } from './itemCard';
 import { LINK_REL, LINK_TARGET, toSafeHref } from './links';
 import { SafeColor, SafeFontFamily, SafeFontSize } from './textStyle';
 
@@ -78,13 +79,22 @@ export const SafeLink = Link.extend({
  * The single extension list shared by the editor and the read-only viewer. The node/mark types it produces
  * MUST match ALLOWED_NODES/ALLOWED_MARKS in backend/src/domain/content.ts.
  */
-export function buildExtensions(opts: { resolveImageSrc: ImageSrcResolver; editable: boolean }): Extensions {
+export function buildExtensions(opts: {
+  resolveImageSrc: ImageSrcResolver;
+  editable: boolean;
+  /** Editor only: label/checkbox state of item cards. Read-only views render cards themselves. */
+  items?: ItemCardController;
+}): Extensions {
   return [
     StarterKit.configure({
+      // Replaced by ItemDocument (allows item cards at the top level only).
+      document: false,
       // Replaced by SafeLink below (allowlisted hrefs only).
       link: false,
       heading: { levels: [1, 2, 3] },
     }),
+    ItemDocument,
+    ItemCard.configure({ controller: opts.items ?? null }),
     SafeLink,
     TextStyle,
     SafeFontFamily,

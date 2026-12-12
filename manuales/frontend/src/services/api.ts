@@ -1,5 +1,5 @@
 import keycloak from './keycloak';
-import type { CreatedShareLink, FontInfo, Manual, ManualSummary, ShareLinkInfo } from '../types';
+import type { CreatedShareLink, FontInfo, ItemFlags, Manual, ManualKind, ManualSummary, ShareLinkInfo } from '../types';
 
 const BASE = '/manuales/api/ui';
 
@@ -80,8 +80,20 @@ export function imageSrc(imageId: string): string {
 
 export const listManuals = () => request<ManualSummary[]>('/manuals');
 export const getManual = (id: string) => request<Manual>(`/manuals/${id}`);
-export const createManual = (title: string) =>
-  request<Manual>('/manuals', { method: 'POST', body: JSON.stringify({ title }) });
+export const createManual = (title: string, kind: ManualKind = 'manual') =>
+  request<Manual>('/manuals', { method: 'POST', body: JSON.stringify({ title, kind }) });
+/** Kind is a setting: it does not bump updated_at, so it never conflicts with content saves. */
+export const setManualKind = (id: string, kind: ManualKind) =>
+  request<{ id: string; kind: ManualKind }>(`/manuals/${id}/kind`, { method: 'PUT', body: JSON.stringify({ kind }) });
+/** Checklist ticks (gift reservations are never available to the owner). */
+export const getChecks = (id: string) => request<{ checks: ItemFlags }>(`/manuals/${id}/checks`);
+export const setItemCheck = (id: string, itemId: string, checked: boolean) =>
+  request<{ checks: ItemFlags }>(`/manuals/${id}/items/${itemId}/check`, {
+    method: 'PUT',
+    body: JSON.stringify({ checked }),
+  });
+/** Wipes every gift reservation without revealing which there were. */
+export const clearClaims = (id: string) => request<void>(`/manuals/${id}/claims`, { method: 'DELETE' });
 /** `baseUpdatedAt` is the updated_at this client last saw: a stale one makes the server answer 409. */
 export const saveManual = (
   id: string,
@@ -113,8 +125,13 @@ export const getImageInfo = (imageId: string) =>
   request<{ id: string; mime: string; size: number; originalImageId: string | null }>(`/images/${imageId}/info`);
 
 export const listShareLinks = (manualId: string) => request<ShareLinkInfo[]>(`/manuals/${manualId}/share-links`);
-export const createShareLink = (manualId: string, label: string) =>
-  request<CreatedShareLink>(`/manuals/${manualId}/share-links`, { method: 'POST', body: JSON.stringify({ label }) });
+export const createShareLink = (manualId: string, label: string, allowCheck = false) =>
+  request<CreatedShareLink>(`/manuals/${manualId}/share-links`, {
+    method: 'POST',
+    body: JSON.stringify({ label, allowCheck }),
+  });
+export const setShareLinkAllowCheck = (id: string, allowCheck: boolean) =>
+  request<ShareLinkInfo>(`/share-links/${id}`, { method: 'PATCH', body: JSON.stringify({ allowCheck }) });
 export const revokeShareLink = (id: string) => request<void>(`/share-links/${id}`, { method: 'DELETE' });
 
 export const listFonts = () => request<FontInfo[]>('/fonts');
