@@ -35,8 +35,8 @@ import { FakeStore } from '../testing/fakes';
 import { ensureSchema } from './ensureSchema';
 import { PgManualRepository } from './repository';
 
-const OLD_INIT_SQL = readFileSync(path.join(__dirname, 'fixtures', 'init.origin-main.sql'), 'utf8');
-const NEW_INIT_SQL = readFileSync(path.join(__dirname, '..', '..', '..', 'infra', 'init.sql'), 'utf8');
+const OLD_INIT_SQL = readFileSync(path.join(__dirname, 'fixtures', 'init.origin-main.sql'), 'utf8').replace(/\r\n/g, '\n');
+const NEW_INIT_SQL = readFileSync(path.join(__dirname, '..', '..', '..', 'infra', 'init.sql'), 'utf8').replace(/\r\n/g, '\n'); // CRLF checkouts (core.autocrlf)
 
 const ITEM_A = 'aaaaaaaa-1111-4111-8111-111111111111';
 const ITEM_B = 'bbbbbbbb-2222-4222-9222-222222222222';
