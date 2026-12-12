@@ -1,10 +1,19 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
-import type { ManualRepository, NewFont, NewImage, ReleaseClaimResult, UpdateManualResult } from '../db/repository';
+import type { ManualRepository, NewFont, NewImage, ReleaseClaimResult, ReleaseProof, RevealedClaimRow, UpdateManualResult } from '../db/repository';
 import { EMPTY_DOC } from '../domain/content';
 import type { DocNode, FontRow, ImageRow, Manual, ManualKind, ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
 import type { FileStore } from '../services/fileStore';
+
+export interface FakeClaim {
+  hash: string;
+  /** null = no name given, or a legacy claim made before names were asked. */
+  name: string | null;
+  /** null = legacy claim made before links were recorded. Revoking the link keeps it (like the DB). */
+  shareLinkId: string | null;
+  createdAt: number;
+}
 
 /** In-memory ManualRepository with the same semantics as the Pg one (cascade, revoke once, unique fonts). */
 export class FakeRepo implements ManualRepository {
@@ -12,8 +21,11 @@ export class FakeRepo implements ManualRepository {
   images = new Map<string, ImageRow>();
   links = new Map<string, ShareLink>();
   fonts = new Map<string, FontRow>();
-  /** `${manualId}:${itemId}` -> secret hash */
-  claims = new Map<string, string>();
+  /**
+   * `${manualId}:${itemId}` -> claim. `createdAt` is real epoch ms (like the DB's NOW()); tests backdate it to
+   * simulate an old reservation.
+   */
+  claims = new Map<string, FakeClaim>();
   /** `${manualId}:${itemId}` */
   checks = new Set<string>();
   private tick = 0;
@@ -127,21 +139,47 @@ export class FakeRepo implements ManualRepository {
     return l;
   }
 
-  async listClaimedItemIds(manualId: string) {
-    return [...this.claims.keys()].filter((k) => k.startsWith(`${manualId}:`)).map((k) => k.slice(manualId.length + 1));
+  async listClaims(manualId: string) {
+    return [...this.claims.entries()]
+      .filter(([k]) => k.startsWith(`${manualId}:`))
+      .map(([k, c]) => ({ itemId: k.slice(manualId.length + 1), shareLinkId: c.shareLinkId }));
   }
-  async claimItem(manualId: string, itemId: string, secretHash: string) {
-    if (!this.manuals.has(manualId)) throw new HttpError(404, 'NotFound', 'Not found');
-    const key = `${manualId}:${itemId}`;
+  async listRevealedClaims(manualId: string, afterDays: number): Promise<RevealedClaimRow[]> {
+    const cutoff = Date.now() - afterDays * 86_400_000;
+    return [...this.claims.entries()]
+      .filter(([k, c]) => k.startsWith(`${manualId}:`) && c.createdAt <= cutoff)
+      .sort(([, a], [, b]) => a.createdAt - b.createdAt)
+      .map(([k, c]) => {
+        const link = c.shareLinkId ? this.links.get(c.shareLinkId) : undefined;
+        return {
+          itemId: k.slice(manualId.length + 1),
+          name: c.name,
+          linkLabel: link?.manual_id === manualId && link.label ? link.label : null,
+          linkRevoked: link?.manual_id === manualId && link.revoked_at !== null,
+          reservedAt: new Date(c.createdAt).toISOString(),
+        };
+      });
+  }
+  async claimItem(input: { manualId: string; itemId: string; secretHash: string; claimerName: string | null; shareLinkId: string }) {
+    if (!this.manuals.has(input.manualId)) throw new HttpError(404, 'NotFound', 'Not found');
+    const key = `${input.manualId}:${input.itemId}`;
     if (this.claims.has(key)) return false;
-    this.claims.set(key, secretHash);
+    this.claims.set(key, { hash: input.secretHash, name: input.claimerName, shareLinkId: input.shareLinkId, createdAt: Date.now() });
     return true;
   }
-  async releaseClaim(manualId: string, itemId: string, secretHash: string): Promise<ReleaseClaimResult> {
+  /** Test helper: moves a claim's creation time `ms` into the past. */
+  backdateClaim(manualId: string, itemId: string, ms: number) {
+    const c = this.claims.get(`${manualId}:${itemId}`);
+    if (!c) throw new Error('no such claim');
+    c.createdAt -= ms;
+  }
+  async releaseClaim(manualId: string, itemId: string, proof: ReleaseProof): Promise<ReleaseClaimResult> {
     const key = `${manualId}:${itemId}`;
     const stored = this.claims.get(key);
     if (stored === undefined) return 'not_found';
-    if (stored !== secretHash) return 'forbidden';
+    const bySecret = proof.secretHash !== null && stored.hash === proof.secretHash;
+    const byLink = stored.shareLinkId !== null && stored.shareLinkId === proof.shareLinkId;
+    if (!bySecret && !byLink) return 'forbidden';
     this.claims.delete(key);
     return 'released';
   }

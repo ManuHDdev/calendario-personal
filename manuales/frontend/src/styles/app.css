@@ -164,6 +164,7 @@
 .doc .item-card .tiptap > * + * { margin-top: 0.6em; }
 .item-badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg-tertiary); color: var(--text-secondary); }
 .item-badge--mine { background: var(--accent); color: var(--bg-primary); }
+.item-badge--revealed { background: var(--accent-soft); color: var(--text-primary); white-space: normal; }
 .item-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .item-progress__bar { flex: 1; height: 6px; border-radius: 999px; background: var(--bg-tertiary); overflow: hidden; }
 .item-progress__bar > span { display: block; height: 100%; background: var(--accent); transition: width 250ms ease; }

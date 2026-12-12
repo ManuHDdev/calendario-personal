@@ -47,9 +47,14 @@ describe('schema', () => {
       expect(stmt).toContain('REFERENCES manual(id) ON DELETE CASCADE');
       expect(stmt).toContain('PRIMARY KEY (manual_id, item_id)');
     }
-    // Only a hash of the claim secret, and no names.
+    // Only a hash of the claim secret; the reserver's name is a nullable column added idempotently.
     expect(sql).toContain('claim_secret_hash TEXT NOT NULL');
-    expect(sql).not.toMatch(/item_claim[^;]*\bname\b/);
+    expect(sql).toContain('ALTER TABLE item_claim ADD COLUMN IF NOT EXISTS claimer_name TEXT;');
+    expect(sql.indexOf('claimer_name')).toBeGreaterThan(sql.indexOf('CREATE TABLE IF NOT EXISTS item_claim'));
+    // The claim's link: plain column, then a once-only named FK that keeps claims when a link row goes away.
+    expect(sql).toContain('ALTER TABLE item_claim ADD COLUMN IF NOT EXISTS share_link_id UUID;');
+    expect(sql).toMatch(/IF NOT EXISTS \( SELECT 1 FROM pg_constraint WHERE conname = 'item_claim_share_link_fk'/);
+    expect(sql).toContain('FOREIGN KEY (share_link_id) REFERENCES share_link(id) ON DELETE SET NULL');
   });
   it('adds original_image_id to existing databases idempotently, without an inline constraint', () => {
     const sql = strip(SCHEMA_SQL);
@@ -59,7 +64,7 @@ describe('schema', () => {
       sql.indexOf('CREATE TABLE IF NOT EXISTS manual_image'),
     );
     // ADD COLUMN IF NOT EXISTS ... REFERENCES can re-add the FK on every start on some Postgres versions.
-    for (const stmt of statements(SCHEMA_SQL).filter((s) => /ALTER TABLE/.test(s))) expect(stmt).not.toMatch(/REFERENCES/);
+    for (const stmt of statements(strip(SCHEMA_SQL)).filter((s) => /ADD COLUMN/.test(s))) expect(stmt).not.toMatch(/REFERENCES/);
   });
   it('ensureSchema can run on every start (twice in a row) with the same statements', async () => {
     const { pool } = await import('../db/pool');

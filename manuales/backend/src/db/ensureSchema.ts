@@ -74,9 +74,10 @@ $$;
 -- Per-link permission for checklists: link holders may tick items only when the owner allowed it.
 ALTER TABLE share_link ADD COLUMN IF NOT EXISTS allow_check BOOLEAN NOT NULL DEFAULT FALSE;
 
--- Gift reservations, shared by every share link of the manual. No names are stored, only the SHA-256 of the
--- secret handed to the browser that reserved (so only that browser can release it). Never exposed to the
--- owner. Claims of items later removed from the content are ignored (the API filters by the current content).
+-- Gift reservations, shared by every share link of the manual. Only the SHA-256 of the secret handed to the
+-- browser that reserved is kept (so only that browser can release it). Hidden from the owner until they are
+-- old enough (see claimer_name below). Claims of items later removed from the content are ignored (the API
+-- filters by the current content).
 CREATE TABLE IF NOT EXISTS item_claim (
   manual_id         UUID NOT NULL REFERENCES manual(id) ON DELETE CASCADE,
   item_id           UUID NOT NULL,
@@ -84,6 +85,29 @@ CREATE TABLE IF NOT EXISTS item_claim (
   created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (manual_id, item_id)
 );
+
+-- Optional name the reserver gave (trimmed, up to 60 chars, validated by the API). NULL when not given or for
+-- reservations made before names were asked. Never returned by a public route: the owner sees it only for
+-- reservations at least CLAIM_REVEAL_AFTER_DAYS (domain/claims.ts) old, filtered in SQL with the DB clock.
+ALTER TABLE item_claim ADD COLUMN IF NOT EXISTS claimer_name TEXT;
+
+-- The share link a reservation was made through: anyone using that same link may cancel it (the same person
+-- on another device), and the owner sees the link's label once the reservation is revealed. NULL for
+-- reservations made before this was recorded (those can only be cancelled with their secret). Revoking a link
+-- keeps its reservations (links are never deleted, only revoked). The FK is added once, by name, like
+-- manual_kind_check: an inline FK on ADD COLUMN IF NOT EXISTS can be re-added on every start.
+ALTER TABLE item_claim ADD COLUMN IF NOT EXISTS share_link_id UUID;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'item_claim_share_link_fk' AND conrelid = 'item_claim'::regclass
+  ) THEN
+    ALTER TABLE item_claim ADD CONSTRAINT item_claim_share_link_fk
+      FOREIGN KEY (share_link_id) REFERENCES share_link(id) ON DELETE SET NULL;
+  END IF;
+END
+$$;
 
 -- Checklist ticks. Kept out of the TipTap content so ticking never conflicts with content saves.
 CREATE TABLE IF NOT EXISTS item_check (

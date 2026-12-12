@@ -11,6 +11,7 @@ import { applyImageIdMap, replaceImageId, selectedImage } from '../editor/imageN
 import { buildExtensions } from '../editor/extensions';
 import { SYSTEM_FONTS, customFontOptions, ensureFontStylesheet, type FontOption } from '../editor/fonts';
 import { contentItemIds, createItemController } from '../editor/itemCard';
+import { byItem } from '../items/claimReveal';
 import { TickTracker, withFlag } from '../items/tickSync';
 import Toolbar from '../editor/Toolbar';
 import { formatDate } from '../lib/format';
@@ -18,6 +19,7 @@ import { createSaver, versionedSave, type SaveStatus } from '../lib/saver';
 import {
   ApiError,
   getChecks,
+  getRevealedClaims,
   getImageInfo,
   getManual,
   imageSrc,
@@ -190,6 +192,18 @@ function Editor({ manual }: { manual: Manual }) {
         .catch(() => undefined);
     }
   };
+
+  // Gift lists: reservations at least 2 weeks old show who reserved and through which link. Younger ones
+  // never reach the browser.
+  useEffect(() => {
+    if (kind !== 'gift_list') {
+      items.setRevealed({});
+      return;
+    }
+    getRevealedClaims(manual.id)
+      .then((list) => items.setRevealed(byItem(list)))
+      .catch(() => setItemError('No se pudieron cargar las reservas antiguas.'));
+  }, [items, manual.id, kind]);
 
   useEffect(() => {
     if (kind !== 'checklist') return;

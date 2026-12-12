@@ -10,6 +10,7 @@ vi.mock('../services/api', () => ({
   deleteManual: vi.fn(),
   getManual: vi.fn(),
   getChecks: vi.fn(),
+  getRevealedClaims: vi.fn(),
   setItemCheck: vi.fn(),
   imageSrc: (id: string) => `/img/${id}`,
   listShareLinks: vi.fn(),
@@ -127,12 +128,23 @@ describe('owner read view', () => {
     expect(await screen.findByRole('checkbox', { name: 'Desmarcar: Pasaporte' })).toBeDisabled();
   });
 
-  it('a gift list shows its cards with no reservation state and never asks for any', async () => {
+  it('a gift list shows a badge only on reservations the server revealed (2+ weeks old)', async () => {
+    const reservedAt = new Date(Date.now() - 15 * 86_400_000 - 60_000).toISOString();
+    vi.mocked(api.getRevealedClaims).mockResolvedValue([{ itemId: B, name: null, linkLabel: 'Amigos', linkRevoked: true, reservedAt }]);
     view({ ...summary('m2', 'Reyes', 'gift_list'), content: doc });
+    const cargador = await screen.findByRole('region', { name: 'Cargador' });
+    expect(await within(cargador).findByText('Reservado · enlace «Amigos» (revocado) · hace 15 días')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Pasaporte' })).queryByText(/Reservado/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Reservar|Anular/ })).toBeNull();
+    expect(api.getRevealedClaims).toHaveBeenCalledWith('m2');
+    expect(api.getChecks).not.toHaveBeenCalled();
+  });
+
+  it('a read-only user sees a gift list with no reservation state and never asks for any', async () => {
+    view({ ...summary('m2', 'Reyes', 'gift_list'), content: doc }, false);
     await waitFor(() => expect(screen.getByRole('region', { name: 'Pasaporte' })).toBeInTheDocument());
     expect(screen.queryByText(/Reservado/)).toBeNull();
-    expect(screen.queryByRole('button', { name: /Reservar/ })).toBeNull();
-    expect(api.getChecks).not.toHaveBeenCalled();
+    expect(api.getRevealedClaims).not.toHaveBeenCalled();
   });
 });
 
@@ -151,11 +163,12 @@ describe('ShareLinks per kind', () => {
     expect(screen.queryByRole('button', { name: 'Borrar todas las reservas' })).toBeNull();
   });
 
-  it('gift list: explains the owner cannot see reservations and can wipe them after confirming', async () => {
+  it('gift list: explains the 2-week reveal, suggests one labelled link per person, wipes after confirming', async () => {
     vi.mocked(api.listShareLinks).mockResolvedValue([link]);
     vi.mocked(api.clearClaims).mockResolvedValue(undefined);
     render(<ShareLinks manualId="m1" kind="gift_list" onClose={() => undefined} />);
-    expect(await screen.findByTestId('gift-help')).toHaveTextContent('Si abres tú el enlace, verás las reservas');
+    expect(await screen.findByTestId('gift-help')).toHaveTextContent('las reservas se te muestran cuando pasan 2 semanas');
+    expect(screen.getByTestId('gift-link-tip')).toHaveTextContent('crea un enlace por persona o grupo');
     expect(screen.queryByRole('checkbox', { name: /Permitir tachar/ })).toBeNull();
     vi.mocked(window.confirm).mockReturnValueOnce(false);
     await userEvent.click(screen.getByRole('button', { name: 'Borrar todas las reservas' }));

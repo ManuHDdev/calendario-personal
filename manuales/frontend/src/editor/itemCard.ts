@@ -1,6 +1,7 @@
 import { Node, type Editor, type JSONContent } from '@tiptap/core';
 import { Fragment, NodeRange, Slice, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { revealBadgeText, type RevealedClaim } from '../items/claimReveal';
 import type { ManualKind } from '../types';
 
 /**
@@ -35,6 +36,8 @@ export const ITEM_LABEL: Record<ManualKind, string> = { manual: 'Elemento', gift
 export interface ItemCardController {
   kind(): ManualKind;
   isChecked(itemId: string): boolean;
+  /** Gift lists: a reservation old enough for the owner to see (absent for younger ones or none). */
+  revealed?(itemId: string): RevealedClaim | undefined;
   /** Absent: the checkbox is read-only. */
   toggle?: (itemId: string, checked: boolean) => void;
   subscribe(listener: () => void): () => void;
@@ -46,11 +49,13 @@ export function createItemController(
 ) {
   let kind = initial.kind;
   let checks = initial.checks ?? {};
+  let revealed: Record<string, RevealedClaim> = {};
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
   return {
     kind: () => kind,
     isChecked: (id: string) => checks[id] === true,
+    revealed: (id: string) => revealed[id],
     toggle,
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -62,6 +67,10 @@ export function createItemController(
     },
     setChecks(c: Record<string, true>) {
       checks = c;
+      emit();
+    },
+    setRevealed(r: Record<string, RevealedClaim>) {
+      revealed = r;
       emit();
     },
   };
@@ -205,7 +214,9 @@ export const ItemCard = Node.create<{ controller: ItemCardController | null }>({
       check.className = 'item-card__check';
       const label = document.createElement('span');
       label.className = 'item-card__label';
-      header.append(check, label);
+      const badge = document.createElement('span');
+      badge.className = 'item-badge item-badge--revealed';
+      header.append(check, label, badge);
       const body = document.createElement('div');
       body.className = 'item-card__body';
       dom.append(header, body);
@@ -220,6 +231,9 @@ export const ItemCard = Node.create<{ controller: ItemCardController | null }>({
         check.disabled = !controller.toggle || !id;
         check.setAttribute('aria-label', checked ? 'Desmarcar tarea' : 'Marcar tarea como hecha');
         dom.classList.toggle('item-card--checked', checked);
+        const claim = kind === 'gift_list' && id ? controller.revealed?.(id) : undefined;
+        badge.hidden = !claim;
+        badge.textContent = claim ? revealBadgeText(claim) : '';
         if (id) dom.dataset.itemId = id;
       };
       check.addEventListener('change', () => {

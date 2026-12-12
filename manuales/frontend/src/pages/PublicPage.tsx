@@ -2,7 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ThemeToggle from '../components/ThemeToggle';
 import { ensureFontStylesheet } from '../editor/fonts';
 import { forgetSecret, loadSecrets, pruneSecrets, storeSecret } from '../items/claimSecrets';
+import { saveClaimerName } from '../items/claimReveal';
 import ItemListView from '../items/ItemListView';
+import ReserveDialog from '../items/ReserveDialog';
+import { contentItemTitle } from '../items/itemTitle';
 import { TickTracker, withFlag } from '../items/tickSync';
 import { formatDate } from '../lib/format';
 import {
@@ -33,6 +36,8 @@ export default function PublicPage({ token }: { token: string | null }) {
   const [error, setError] = useState<'gone' | 'other' | null>(token ? null : 'gone');
   const [secrets, setSecrets] = useState<Record<string, string>>(() => (token ? loadSecrets(token) : {}));
   const [busy, setBusy] = useState<string | null>(null);
+  /** Item whose reserve dialog is open. */
+  const [reserving, setReserving] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const ticks = useRef(new TickTracker());
@@ -88,14 +93,15 @@ export default function PublicPage({ token }: { token: string | null }) {
 
   const resolve = useCallback((imageId: string) => publicImageSrc(token ?? '', imageId), [token]);
 
-  async function reserve(itemId: string) {
+  async function reserve(itemId: string, name: string | null) {
     if (!token) return;
-    if (!window.confirm('¿Reservar este regalo? Los demás lo verán como reservado (no verán quién lo ha reservado).')) return;
+    setReserving(null);
+    saveClaimerName(name);
     setBusy(itemId);
     try {
-      const secret = await claimItem(token, itemId);
+      const secret = await claimItem(token, itemId, name);
       setSecrets(storeSecret(token, itemId, secret));
-      notify('Reservado. Solo puedes anularlo desde este navegador.');
+      notify('Reservado. Puedes anularlo desde cualquier dispositivo con este mismo enlace.');
     } catch (e) {
       notify(
         e instanceof PublicApiError && e.status === 409
@@ -111,8 +117,9 @@ export default function PublicPage({ token }: { token: string | null }) {
   }
 
   async function release(itemId: string) {
+    // With this browser's secret if it has one; otherwise the claim was made through this same link.
     const secret = secrets[itemId];
-    if (!token || !secret) return;
+    if (!token || (!secret && state?.ownLinkClaims?.[itemId] !== true)) return;
     if (!window.confirm('¿Anular tu reserva? Otra persona podrá reservarlo.')) return;
     setBusy(itemId);
     try {
@@ -123,7 +130,7 @@ export default function PublicPage({ token }: { token: string | null }) {
       if (e instanceof PublicApiError && (e.status === 403 || e.status === 404)) {
         // Not ours anymore (wiped by the owner, or released elsewhere): forget the stale secret.
         setSecrets(forgetSecret(token, itemId));
-        notify('Esta reserva ya no es tuya.');
+        notify(e.status === 404 ? 'Esta reserva ya no existe.' : 'Esta reserva ya no es tuya.');
       } else notify(isRateLimited(e) ? TOO_MANY_CHANGES : 'No se pudo anular la reserva. Inténtalo de nuevo.');
     } finally {
       setBusy(null);
@@ -177,8 +184,8 @@ export default function PublicPage({ token }: { token: string | null }) {
         <main className="paper-wrap">
           {effectiveKind === 'gift_list' && (
             <p className="item-note">
-              Pulsa «Reservar» en el regalo que vayas a comprar: los demás lo verán como reservado, sin saber quién. Tu
-              reserva queda guardada en este navegador; solo desde aquí podrás anularla.
+              Pulsa «Reservar» en el regalo que vayas a comprar: los demás lo verán como reservado, sin saber quién.
+              Podrás anular tu reserva desde cualquier dispositivo en el que abras este mismo enlace.
             </p>
           )}
           <article className="paper">
@@ -188,7 +195,14 @@ export default function PublicPage({ token }: { token: string | null }) {
               kind={effectiveKind}
               gift={
                 effectiveKind === 'gift_list'
-                  ? { claims: state?.claims ?? {}, mine, busy, onReserve: (id) => void reserve(id), onRelease: (id) => void release(id) }
+                  ? {
+                      claims: state?.claims ?? {},
+                      ownLink: state?.ownLinkClaims ?? {},
+                      mine,
+                      busy,
+                      onReserve: setReserving,
+                      onRelease: (id) => void release(id),
+                    }
                   : undefined
               }
               checklist={
@@ -203,6 +217,13 @@ export default function PublicPage({ token }: { token: string | null }) {
             {effectiveKind === 'checklist' && state?.canCheck ? 'Puedes tachar tareas' : effectiveKind === 'gift_list' ? 'Lista de regalos' : 'Solo lectura'}
           </p>
         </main>
+      )}
+      {reserving && manual && (
+        <ReserveDialog
+          title={contentItemTitle(manual.content, reserving)}
+          onConfirm={(name) => void reserve(reserving, name)}
+          onCancel={() => setReserving(null)}
+        />
       )}
       {toast && (
         <div className="toast" role="status">

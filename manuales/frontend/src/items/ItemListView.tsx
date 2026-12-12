@@ -4,6 +4,8 @@ import { ITEM_LABEL, splitSegments } from '../editor/itemCard';
 import type { ImageSrcResolver } from '../editor/extensions';
 import ManualView from '../editor/ManualView';
 import type { ItemFlags, ManualKind } from '../types';
+import { revealBadgeText, type RevealedClaim } from './claimReveal';
+import { firstLine } from './itemTitle';
 
 export interface ChecklistControls {
   checks: ItemFlags;
@@ -16,6 +18,8 @@ export interface GiftControls {
   claims: ItemFlags;
   /** Items reserved by this browser (it holds their secret). */
   mine: Set<string>;
+  /** Items reserved through this same share link (from any device): they can be cancelled from here. */
+  ownLink: ItemFlags;
   /** Item with a request in flight. */
   busy: string | null;
   onReserve: (itemId: string) => void;
@@ -28,23 +32,16 @@ interface Props {
   kind: ManualKind;
   checklist?: ChecklistControls;
   gift?: GiftControls;
+  /** Owner view of a gift list: reservations old enough to be shown, by item id. */
+  revealed?: Record<string, RevealedClaim>;
 }
 
-/** Plain text of a card's first block, for accessible names. */
-function firstLine(content: JSONContent[]): string {
-  const text = (n: JSONContent): string => n.text ?? (n.content ?? []).map(text).join('');
-  for (const block of content) {
-    const t = text(block).trim();
-    if (t) return t.length > 60 ? `${t.slice(0, 57)}…` : t;
-  }
-  return ITEM_LABEL.manual;
-}
 
 /**
  * Read-only rendering of a manual whose top-level item cards get per-kind controls (reserve a gift, tick a
  * task). Plain blocks and card bodies still go through the ProseMirror schema (ManualView), never innerHTML.
  */
-export default function ItemListView({ content, resolveImageSrc, kind, checklist, gift }: Props) {
+export default function ItemListView({ content, resolveImageSrc, kind, checklist, gift, revealed }: Props) {
   const segments = useMemo(
     () => splitSegments(content).map((s) => ({ ...s, doc: { type: 'doc', content: s.content } as JSONContent })),
     [content],
@@ -75,6 +72,7 @@ export default function ItemListView({ content, resolveImageSrc, kind, checklist
             kind={kind}
             checklist={checklist}
             gift={gift}
+            revealed={revealed?.[s.itemId]}
           >
             <ManualView content={s.doc} resolveImageSrc={resolveImageSrc} />
           </ItemCardView>
@@ -90,9 +88,10 @@ function ItemCardView(props: {
   kind: ManualKind;
   checklist?: ChecklistControls;
   gift?: GiftControls;
+  revealed?: RevealedClaim;
   children: React.ReactNode;
 }) {
-  const { itemId, title, kind, checklist, gift, children } = props;
+  const { itemId, title, kind, checklist, gift, revealed, children } = props;
   const [expanded, setExpanded] = useState(false);
 
   if (kind === 'checklist' && checklist) {
@@ -118,15 +117,21 @@ function ItemCardView(props: {
   }
 
   if (kind === 'gift_list' && gift) {
-    const mine = gift.mine.has(itemId) && gift.claims[itemId] === true;
-    const taken = !mine && gift.claims[itemId] === true;
+    const reserved = gift.claims[itemId] === true;
+    // Cancellable from here: this browser holds the secret, or it was reserved through this same link.
+    const held = reserved && gift.mine.has(itemId);
+    const viaLink = reserved && !held && gift.ownLink[itemId] === true;
+    const mine = held || viaLink;
+    const taken = reserved && !mine;
     const busy = gift.busy === itemId;
     const cls = mine ? ' item-card--mine' : taken ? ' item-card--reserved' : '';
     return (
       <section className={`item-card${cls}`} data-item-id={itemId} aria-label={title}>
         <div className="item-card__header">
-          {mine ? (
+          {held ? (
             <span className="item-badge item-badge--mine">Lo has reservado tú</span>
+          ) : viaLink ? (
+            <span className="item-badge item-badge--mine">Reservado con este enlace</span>
           ) : taken ? (
             <span className="item-badge">Reservado</span>
           ) : (
@@ -163,6 +168,17 @@ function ItemCardView(props: {
         ) : (
           <div className="item-card__body">{children}</div>
         )}
+      </section>
+    );
+  }
+
+  if (kind === 'gift_list' && revealed) {
+    return (
+      <section className="item-card item-card--revealed" data-item-id={itemId} aria-label={title}>
+        <div className="item-card__header">
+          <span className="item-badge item-badge--revealed">{revealBadgeText(revealed)}</span>
+        </div>
+        <div className="item-card__body">{children}</div>
       </section>
     );
   }
