@@ -237,6 +237,31 @@ describe('gift list reservations', () => {
     // Another client still can write.
     expect((await app.inject({ method: 'POST', url: `${PUB}/${token}/items/${B}/claim`, remoteAddress: '203.0.113.9' })).statusCode).toBe(201);
   });
+
+  it('checklist ticks have their own, looser budget, separate from gift writes', async () => {
+    await app.close();
+    await build({
+      max: 1000, windowMs: 60_000, maxFailures: 100, failureWindowMs: 60_000,
+      maxWrites: 2, writeWindowMs: 60_000, maxTicks: 6, tickWindowMs: 60_000,
+    });
+    const gifts = await newManual('gift_list');
+    const { token: giftToken } = await share(gifts);
+    const list = await newManual('checklist');
+    const { token } = await share(list, { allowCheck: true });
+    // More ticks than the gift-write budget all pass (one NAT IP, a long checklist).
+    for (let i = 0; i < 6; i++) expect((await pubCheck(token, i % 2 ? A : B, i % 4 < 2)).statusCode).toBe(200);
+    expect((await pubCheck(token, A, true)).statusCode).toBe(429);
+    // Ticking used none of the gift budget.
+    expect((await claim(giftToken, A)).statusCode).toBe(201);
+    expect((await claim(giftToken, B)).statusCode).toBe(201);
+    expect((await claim(giftToken, A)).statusCode).toBe(429);
+  });
+
+  it('the default tick budget is at least 10x the gift-write budget', async () => {
+    const { DEFAULT_PUBLIC_LIMITS } = await import('./public');
+    expect(DEFAULT_PUBLIC_LIMITS.maxWrites).toBe(30);
+    expect(DEFAULT_PUBLIC_LIMITS.maxTicks).toBeGreaterThanOrEqual(300);
+  });
 });
 
 describe('checklists', () => {

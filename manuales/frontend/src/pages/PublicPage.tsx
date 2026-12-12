@@ -18,6 +18,9 @@ import type { SharedItemState, SharedManual } from '../types';
 /** How often reservations/ticks are refreshed while the page is open (also on window focus). */
 export const POLL_MS = 30_000;
 
+export const TOO_MANY_CHANGES = 'Demasiados cambios seguidos, espera un momento';
+const isRateLimited = (e: unknown) => e instanceof PublicApiError && e.status === 429;
+
 /**
  * Read-only page for someone holding a share link (/manuales/p/<token>). No Keycloak, no launcher: this
  * module tree never imports services/keycloak. Gift lists can be reserved and checklists ticked (when the
@@ -95,8 +98,8 @@ export default function PublicPage({ token }: { token: string | null }) {
       notify(
         e instanceof PublicApiError && e.status === 409
           ? 'Alguien se te ha adelantado: ya estaba reservado.'
-          : e instanceof PublicApiError && e.status === 429
-            ? 'Demasiados intentos. Espera unos minutos.'
+          : isRateLimited(e)
+            ? TOO_MANY_CHANGES
             : 'No se pudo reservar. Inténtalo de nuevo.',
       );
     } finally {
@@ -119,7 +122,7 @@ export default function PublicPage({ token }: { token: string | null }) {
         // Not ours anymore (wiped by the owner, or released elsewhere): forget the stale secret.
         setSecrets(forgetSecret(token, itemId));
         notify('Esta reserva ya no es tuya.');
-      } else notify('No se pudo anular la reserva. Inténtalo de nuevo.');
+      } else notify(isRateLimited(e) ? TOO_MANY_CHANGES : 'No se pudo anular la reserva. Inténtalo de nuevo.');
     } finally {
       setBusy(null);
       await refresh();
@@ -133,8 +136,8 @@ export default function PublicPage({ token }: { token: string | null }) {
     try {
       const checks = await setSharedCheck(token, itemId, checked);
       setState((s) => (s ? { ...s, checks } : s));
-    } catch {
-      notify('No se pudo guardar el cambio.');
+    } catch (e) {
+      notify(isRateLimited(e) ? TOO_MANY_CHANGES : 'No se pudo guardar el cambio.');
       await refresh();
     }
   }

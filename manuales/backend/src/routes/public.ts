@@ -25,9 +25,15 @@ export interface PublicRateLimits {
   /** Unknown/revoked-token lookups per IP per window before the IP is blocked outright. */
   maxFailures: number;
   failureWindowMs: number;
-  /** Item writes (reserve/release a gift, tick a checklist item) per IP per window. */
+  /** Gift reserve/release writes per IP per window (tight: each one changes what other guests see). */
   maxWrites?: number;
   writeWindowMs?: number;
+  /**
+   * Checklist ticks per IP per window. Much looser than gift writes: a family behind one NAT address ticking a
+   * 30+ item list must not hit 429.
+   */
+  maxTicks?: number;
+  tickWindowMs?: number;
 }
 
 export const DEFAULT_PUBLIC_LIMITS: Required<PublicRateLimits> = {
@@ -37,6 +43,8 @@ export const DEFAULT_PUBLIC_LIMITS: Required<PublicRateLimits> = {
   failureWindowMs: 10 * 60_000,
   maxWrites: 30,
   writeWindowMs: 10 * 60_000,
+  maxTicks: 300,
+  tickWindowMs: 10 * 60_000,
 };
 
 const CLAIM_SECRET_HEADER = 'x-claim-secret';
@@ -62,10 +70,11 @@ export function publicRoutes(deps: AppDeps, overrides: PublicRateLimits = DEFAUL
   const perIp = new RateLimiter(limits.max, limits.windowMs);
   const failures = new RateLimiter(limits.maxFailures, limits.failureWindowMs);
   const writes = new RateLimiter(limits.maxWrites, limits.writeWindowMs);
+  const ticks = new RateLimiter(limits.maxTicks, limits.tickWindowMs);
 
-  /** Tighter budget for item writes, counted before the token is even resolved. */
-  function countWrite(request: FastifyRequest): void {
-    if (!writes.hit(request.ip).allowed) throw new HttpError(429, 'TooManyRequests', 'Too many requests');
+  /** Separate per-IP budgets for item writes, counted before the token is even resolved. */
+  function countWrite(request: FastifyRequest, limiter: RateLimiter = writes): void {
+    if (!limiter.hit(request.ip).allowed) throw new HttpError(429, 'TooManyRequests', 'Too many requests');
   }
 
   /** Item routes only exist for the matching kind; otherwise the same 404 as an unknown item. */
@@ -143,7 +152,7 @@ export function publicRoutes(deps: AppDeps, overrides: PublicRateLimits = DEFAUL
 
     // ── Checklists: tick / untick (only links with "Permitir tachar") ──────
     app.put('/:token/items/:itemId/check', async (request) => {
-      countWrite(request);
+      countWrite(request, ticks);
       const { link, manual } = await resolve(request);
       requireKind(manual, 'checklist');
       const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);

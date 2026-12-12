@@ -19,7 +19,7 @@ vi.mock('../services/publicApi', async (orig) => {
 import { forgetSecret, loadSecrets, pruneSecrets, storeSecret } from '../items/claimSecrets';
 import * as pub from '../services/publicApi';
 import type { SharedManual } from '../types';
-import PublicPage, { POLL_MS } from './PublicPage';
+import PublicPage, { POLL_MS, TOO_MANY_CHANGES } from './PublicPage';
 
 const TOKEN = 'T'.repeat(43);
 const A = 'aaaaaaaa-1111-4111-8111-111111111111';
@@ -113,6 +113,23 @@ describe('public gift list', () => {
     expect(loadSecrets(TOKEN)).toEqual({});
   });
 
+  it('429 on reserve or release: says to slow down, not the generic error', async () => {
+    storeSecret(TOKEN, A, SECRET);
+    vi.mocked(pub.getSharedManual).mockResolvedValue(manual({ claims: { [A]: true } }));
+    vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'gift_list', claims: { [A]: true } });
+    vi.mocked(pub.claimItem).mockRejectedValue(new pub.PublicApiError(429, 'Too many requests'));
+    vi.mocked(pub.releaseItem).mockRejectedValue(new pub.PublicApiError(429, 'Too many requests'));
+    render(<PublicPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Reservar: Libro' }));
+    expect(await screen.findByText(TOO_MANY_CHANGES)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Anular reserva' }));
+    await waitFor(() => expect(pub.releaseItem).toHaveBeenCalled());
+    expect(screen.getByText(TOO_MANY_CHANGES)).toBeInTheDocument();
+    expect(screen.queryByText(/No se pudo anular/)).toBeNull();
+    // A rate-limited release keeps the secret: the reservation is still ours.
+    expect(loadSecrets(TOKEN)).toEqual({ [A]: SECRET });
+  });
+
   it('a release refused with 403 forgets the stale secret', async () => {
     storeSecret(TOKEN, A, SECRET);
     vi.mocked(pub.getSharedManual).mockResolvedValue(manual({ claims: { [A]: true } }));
@@ -166,6 +183,17 @@ describe('public checklist', () => {
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Libro' }));
     expect(pub.setSharedCheck).toHaveBeenCalledWith(TOKEN, B, true);
     await waitFor(() => expect(screen.getByText('2 / 3')).toBeInTheDocument());
+  });
+
+  it('429 on a tick: says to slow down (not the generic error) and resyncs', async () => {
+    vi.mocked(pub.getSharedManual).mockResolvedValue(list({ canCheck: true }));
+    vi.mocked(pub.setSharedCheck).mockRejectedValue(new pub.PublicApiError(429, 'Too many requests'));
+    vi.mocked(pub.getSharedState).mockResolvedValue({ kind: 'checklist', checks: { [A]: true }, canCheck: true });
+    render(<PublicPage token={TOKEN} />);
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Marcar como hecha: Libro' }));
+    expect(await screen.findByText(TOO_MANY_CHANGES)).toBeInTheDocument();
+    expect(screen.queryByText('No se pudo guardar el cambio.')).toBeNull();
+    await waitFor(() => expect(screen.getByText('1 / 3')).toBeInTheDocument());
   });
 });
 
