@@ -9,6 +9,8 @@
  * - the same on a fresh database created from the current infra/init.sql;
  * - the actual SQL of PgManualRepository: atomic claims under concurrency, release by secret, ticks, kind
  *   changes, ON DELETE CASCADE and the foreign-key (23503) -> 404 mapping;
+ * - the 14-day reveal boundary of reservations, computed by Postgres with its own clock, and the reserver-name
+ *   column added to a database that already had reservations;
  * - one public claim round trip over HTTP with the real repository behind it;
  * - adoption of images pasted from another manual (copy on save, transactional rollback, startup repair)
  *   with the real repository and real files on disk.
@@ -103,6 +105,13 @@ async function expectCurrentSchema(pool: Pool) {
   expect(await column(pool, 'manual', 'kind')).toEqual({ data_type: 'text', is_nullable: 'NO', column_default: "'manual'::text" });
   expect(await column(pool, 'share_link', 'allow_check')).toEqual({ data_type: 'boolean', is_nullable: 'NO', column_default: 'false' });
   expect(await column(pool, 'manual_image', 'original_image_id')).toMatchObject({ data_type: 'uuid', is_nullable: 'YES' });
+  expect(await column(pool, 'item_claim', 'claimer_name')).toEqual({ data_type: 'text', is_nullable: 'YES', column_default: null });
+  expect(await column(pool, 'item_claim', 'share_link_id')).toEqual({ data_type: 'uuid', is_nullable: 'YES', column_default: null });
+  // Exactly one FK from item_claim to share_link (not re-added on every start), ON DELETE SET NULL.
+  const { rows: linkFk } = await pool.query(
+    `SELECT conname, confdeltype FROM pg_constraint WHERE conrelid = 'item_claim'::regclass AND confrelid = 'share_link'::regclass`,
+  );
+  expect(linkFk).toEqual([{ conname: 'item_claim_share_link_fk', confdeltype: 'n' }]);
 
   const { rows: cons } = await pool.query(
     `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
@@ -120,7 +129,8 @@ async function expectCurrentSchema(pool: Pool) {
       `SELECT confdeltype FROM pg_constraint WHERE conrelid = $1::regclass AND contype = 'f'`,
       [table],
     );
-    expect(fk.map((r) => r.confdeltype)).toEqual(['c']); // ON DELETE CASCADE to manual
+    // ON DELETE CASCADE to manual (item_claim also has the SET NULL one to share_link, checked above).
+    expect(fk.map((r) => r.confdeltype).filter((t) => t === 'c')).toEqual(['c']);
   }
 
   // The CHECK really rejects an unknown kind.
@@ -133,22 +143,77 @@ async function exerciseRepository(pool: Pool) {
   const repo = new PgManualRepository(pool);
   const gift = await repo.createManual('Reyes', 'gift_list');
   expect(gift.kind).toBe('gift_list');
+  const tia = await repo.createShareLink({ manualId: gift.id, tokenHash: hashToken(randomUUID()), label: 'Tía Ana' });
+  const amigos = await repo.createShareLink({ manualId: gift.id, tokenHash: hashToken(randomUUID()), label: '' });
+  const claimVia = (itemId: string, n: number, shareLinkId = tia.id, claimerName: string | null = 'Ana') =>
+    repo.claimItem({ manualId: gift.id, itemId, secretHash: secret(n), claimerName, shareLinkId });
+  const ids = async () => (await repo.listClaims(gift.id)).map((c) => c.itemId).sort();
 
   // Claims: many concurrent attempts on one item, exactly one wins (single INSERT ... ON CONFLICT DO NOTHING).
-  const attempts = await Promise.all(Array.from({ length: 12 }, (_, i) => repo.claimItem(gift.id, ITEM_A, secret(i))));
+  const attempts = await Promise.all(Array.from({ length: 12 }, (_, i) => claimVia(ITEM_A, i)));
   expect(attempts.filter(Boolean)).toHaveLength(1);
   const winner = attempts.indexOf(true);
-  expect(await repo.claimItem(gift.id, ITEM_A, secret(99))).toBe(false);
-  expect(await repo.claimItem(gift.id, ITEM_B, secret(50))).toBe(true);
-  expect((await repo.listClaimedItemIds(gift.id)).sort()).toEqual([ITEM_A, ITEM_B]);
+  expect(await claimVia(ITEM_A, 99)).toBe(false);
+  expect(await claimVia(ITEM_B, 50, amigos.id, null)).toBe(true);
+  expect((await repo.listClaims(gift.id)).sort((a, b) => a.itemId.localeCompare(b.itemId))).toEqual([
+    { itemId: ITEM_A, shareLinkId: tia.id },
+    { itemId: ITEM_B, shareLinkId: amigos.id },
+  ]);
 
-  // Release: only with the right secret.
-  expect(await repo.releaseClaim(gift.id, ITEM_A, secret(winner === 0 ? 1 : 0))).toBe('forbidden');
-  expect(await repo.releaseClaim(gift.id, ITEM_A, secret(winner))).toBe('released');
-  expect(await repo.releaseClaim(gift.id, ITEM_A, secret(winner))).toBe('not_found');
-  expect(await repo.listClaimedItemIds(gift.id)).toEqual([ITEM_B]);
+  // Release: with the right secret, or through the link the claim was made with. Nothing else.
+  const wrong = secret(winner === 0 ? 1 : 0);
+  expect(await repo.releaseClaim(gift.id, ITEM_A, { secretHash: wrong, shareLinkId: amigos.id })).toBe('forbidden');
+  expect(await repo.releaseClaim(gift.id, ITEM_A, { secretHash: null, shareLinkId: amigos.id })).toBe('forbidden');
+  expect(await repo.releaseClaim(gift.id, ITEM_A, { secretHash: secret(winner), shareLinkId: amigos.id })).toBe('released');
+  expect(await repo.releaseClaim(gift.id, ITEM_A, { secretHash: secret(winner), shareLinkId: amigos.id })).toBe('not_found');
+  expect(await repo.releaseClaim(gift.id, ITEM_B, { secretHash: null, shareLinkId: amigos.id })).toBe('released');
+  expect(await ids()).toEqual([]);
+  // A claim with no recorded link (legacy) only goes with its secret: NULL never equals the request's link.
+  expect(await claimVia(ITEM_A, 3)).toBe(true);
+  await pool.query('UPDATE item_claim SET share_link_id = NULL WHERE manual_id = $1', [gift.id]);
+  expect(await repo.releaseClaim(gift.id, ITEM_A, { secretHash: null, shareLinkId: tia.id })).toBe('forbidden');
+  expect(await repo.releaseClaim(gift.id, ITEM_A, { secretHash: secret(3), shareLinkId: tia.id })).toBe('released');
+  expect(await claimVia(ITEM_B, 4)).toBe(true);
   await repo.clearClaims(gift.id);
-  expect(await repo.listClaimedItemIds(gift.id)).toEqual([]);
+  expect(await ids()).toEqual([]);
+
+  // Reveal boundary, computed by Postgres with its own NOW(): rows are backdated relative to the DB clock.
+  const backdate = (itemId: string, interval: string) =>
+    pool.query(`UPDATE item_claim SET created_at = NOW() - $3::interval WHERE manual_id = $1 AND item_id = $2`, [gift.id, itemId, interval]);
+  expect(await claimVia(ITEM_A, 1, tia.id, 'Ana')).toBe(true);
+  expect(await claimVia(ITEM_B, 2, amigos.id, 'Luis')).toBe(true);
+  expect(await repo.listRevealedClaims(gift.id, 14)).toEqual([]);
+  await backdate(ITEM_A, '13 days 23 hours 59 minutes');
+  await backdate(ITEM_B, '14 days 1 minute');
+  const revealed = await repo.listRevealedClaims(gift.id, 14);
+  expect(revealed).toEqual([{ itemId: ITEM_B, name: 'Luis', linkLabel: null, linkRevoked: false, reservedAt: expect.any(String) }]);
+  const { rows: age } = await pool.query(`SELECT NOW() - $1::timestamptz >= interval '14 days' AS old`, [revealed[0].reservedAt]);
+  expect(age[0].old).toBe(true);
+  await backdate(ITEM_A, '14 days');
+  expect((await repo.listRevealedClaims(gift.id, 14)).map((c) => c.itemId)).toEqual([ITEM_B, ITEM_A]);
+  // Revoking the link keeps the claim; the reveal says the link was revoked.
+  await repo.revokeShareLink(tia.id);
+  expect((await repo.listRevealedClaims(gift.id, 14)).find((c) => c.itemId === ITEM_A)).toEqual({
+    itemId: ITEM_A,
+    name: 'Ana',
+    linkLabel: 'Tía Ana',
+    linkRevoked: true,
+    reservedAt: expect.any(String),
+  });
+  // Legacy row: no name, no link.
+  await pool.query(`UPDATE item_claim SET claimer_name = NULL, share_link_id = NULL WHERE manual_id = $1 AND item_id = $2`, [gift.id, ITEM_A]);
+  expect((await repo.listRevealedClaims(gift.id, 14)).find((c) => c.itemId === ITEM_A)).toMatchObject({ name: null, linkLabel: null, linkRevoked: false });
+  // The FK: deleting a link row (never done by the app, links are only revoked) keeps its claims, unlinked.
+  await pool.query('DELETE FROM share_link WHERE id = $1', [amigos.id]);
+  expect(await repo.listClaims(gift.id)).toContainEqual({ itemId: ITEM_B, shareLinkId: null });
+  const badLink = await pool
+    .query(`INSERT INTO item_claim (manual_id, item_id, claim_secret_hash, share_link_id) VALUES ($1, $2, 'h', $3)`, [gift.id, randomUUID(), randomUUID()])
+    .catch((e: { code?: string }) => e);
+  expect((badLink as { code?: string }).code).toBe('23503');
+  // Releasing removes it from the owner's view.
+  expect(await repo.releaseClaim(gift.id, ITEM_B, { secretHash: secret(2), shareLinkId: tia.id })).toBe('released');
+  expect((await repo.listRevealedClaims(gift.id, 14)).map((c) => c.itemId)).toEqual([ITEM_A]);
+  await repo.clearClaims(gift.id);
 
   // Ticks: idempotent both ways.
   const list = await repo.createManual('Maleta', 'checklist');
@@ -179,7 +244,8 @@ async function exerciseRepository(pool: Pool) {
   expect(await repo.setShareLinkAllowCheck(randomUUID(), true)).toBeNull();
 
   // Deleting a manual cascades to claims, ticks, links and images.
-  await repo.claimItem(list.id, ITEM_B, secret(7));
+  const listLink = await repo.createShareLink({ manualId: list.id, tokenHash: hashToken(randomUUID()), label: '' });
+  await repo.claimItem({ manualId: list.id, itemId: ITEM_B, secretHash: secret(7), claimerName: null, shareLinkId: listLink.id });
   await repo.addImage({ id: randomUUID(), manualId: list.id, filename: 'a.png', mime: 'image/png', size: 10 });
   expect(await repo.deleteManual(list.id)).toBe(true);
   for (const table of ['item_claim', 'item_check', 'share_link', 'manual_image']) {
@@ -190,7 +256,7 @@ async function exerciseRepository(pool: Pool) {
   // Writing against a manual that no longer exists: FK violation (23503) mapped to a 404.
   const gone = list.id;
   for (const write of [
-    () => repo.claimItem(gone, ITEM_A, secret(1)),
+    () => repo.claimItem({ manualId: gone, itemId: ITEM_A, secretHash: secret(1), claimerName: null, shareLinkId: listLink.id }),
     () => repo.setItemChecked(gone, ITEM_A, true),
     () => repo.addImage({ id: randomUUID(), manualId: gone, filename: 'b.png', mime: 'image/png', size: 1 }),
   ]) {
@@ -239,6 +305,37 @@ describe('upgrade: database created from the schema on main before this branch',
   });
 });
 
+describe('upgrade: database with reservations but before reserver names and links', () => {
+  let pool: Pool;
+  const manualId = randomUUID();
+
+  beforeAll(async () => {
+    pool = await freshDb('names_upgrade');
+    // The current schema minus everything this change adds to item_claim (name, link column and its FK).
+    const withoutNames = NEW_INIT_SQL.replace(/-- Optional name the reserver gave[\s\S]*?\$\$;\n/, '');
+    expect(withoutNames).not.toMatch(/ADD COLUMN IF NOT EXISTS (claimer_name|share_link_id)|item_claim_share_link_fk/);
+    expect(withoutNames).not.toBe(NEW_INIT_SQL);
+    await pool.query(withoutNames);
+    expect(await column(pool, 'item_claim', 'claimer_name')).toBeUndefined();
+    await pool.query(`INSERT INTO manual (id, title, kind) VALUES ($1, 'Reyes', 'gift_list')`, [manualId]);
+    await pool.query(
+      `INSERT INTO item_claim (manual_id, item_id, claim_secret_hash, created_at) VALUES ($1, $2, $3, NOW() - interval '20 days')`,
+      [manualId, ITEM_A, secret(1)],
+    );
+  });
+
+  it('ensureSchema adds claimer_name and share_link_id (+ FK, once) idempotently; the old claim stays nameless and unlinked', async () => {
+    await ensureSchema(pool);
+    await ensureSchema(pool);
+    await expectCurrentSchema(pool);
+    const repo = new PgManualRepository(pool);
+    expect(await repo.listClaims(manualId)).toEqual([{ itemId: ITEM_A, shareLinkId: null }]);
+    expect(await repo.listRevealedClaims(manualId, 14)).toEqual([
+      { itemId: ITEM_A, name: null, linkLabel: null, linkRevoked: false, reservedAt: expect.any(String) },
+    ]);
+  });
+});
+
 describe('fresh database from the current infra/init.sql', () => {
   let pool: Pool;
 
@@ -273,16 +370,28 @@ describe('fresh database from the current infra/init.sql', () => {
       await repo.createShareLink({ manualId: m.id, tokenHash: hashToken(token), label: '' });
       const url = `/manuales/api/public/${token}/items/${ITEM_A}/claim`;
 
-      const [r1, r2] = await Promise.all([app.inject({ method: 'POST', url }), app.inject({ method: 'POST', url, remoteAddress: '203.0.113.5' })]);
+      const [r1, r2] = await Promise.all([
+        app.inject({ method: 'POST', url, payload: { name: 'Ana' } }),
+        app.inject({ method: 'POST', url, payload: { name: 'Luis' }, remoteAddress: '203.0.113.5' }),
+      ]);
+      expect((await app.inject({ method: 'POST', url, payload: { name: 'x'.repeat(61) } })).statusCode).toBe(400);
       expect([r1.statusCode, r2.statusCode].sort()).toEqual([201, 409]);
       const winner = r1.statusCode === 201 ? r1 : r2;
       const { claimSecret } = winner.json() as { claimSecret: string };
 
       const state = await app.inject({ method: 'GET', url: `/manuales/api/public/${token}/state` });
-      expect(state.json()).toEqual({ kind: 'gift_list', claims: { [ITEM_A]: true } });
-      expect((await app.inject({ method: 'DELETE', url, headers: { 'x-claim-secret': 'W'.repeat(43) } })).statusCode).toBe(403);
-      expect((await app.inject({ method: 'DELETE', url, headers: { 'x-claim-secret': claimSecret } })).statusCode).toBe(204);
-      expect((await app.inject({ method: 'GET', url: `/manuales/api/public/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: {} });
+      expect(state.json()).toEqual({ kind: 'gift_list', claims: { [ITEM_A]: true }, ownLinkClaims: { [ITEM_A]: true } });
+      // Through another link: only the secret releases it.
+      const otherToken = 'U'.repeat(43);
+      await repo.createShareLink({ manualId: m.id, tokenHash: hashToken(otherToken), label: '' });
+      const otherUrl = `/manuales/api/public/${otherToken}/items/${ITEM_A}/claim`;
+      expect((await app.inject({ method: 'GET', url: `/manuales/api/public/${otherToken}/state` })).json()).toMatchObject({ ownLinkClaims: {} });
+      expect((await app.inject({ method: 'DELETE', url: otherUrl, headers: { 'x-claim-secret': 'W'.repeat(43) } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'DELETE', url: otherUrl, headers: { 'x-claim-secret': claimSecret } })).statusCode).toBe(204);
+      expect((await app.inject({ method: 'GET', url: `/manuales/api/public/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: {}, ownLinkClaims: {} });
+      // Through the same link: no secret needed (the same person on another device).
+      expect((await app.inject({ method: 'POST', url, payload: {} })).statusCode).toBe(201);
+      expect((await app.inject({ method: 'DELETE', url })).statusCode).toBe(204);
     } finally {
       await app.close();
     }

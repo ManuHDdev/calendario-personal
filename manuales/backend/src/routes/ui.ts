@@ -6,7 +6,7 @@ import { FONT_EXT, assertFont, assertImage, parseFamily, parseStyle, parseWeight
 import { MANUAL_KINDS, type FontRow, type ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
 import { saveManualContent } from '../services/imageAdoption';
-import { checklistState, requireItem } from '../services/items';
+import { checklistState, requireItem, revealedClaims } from '../services/items';
 import { createShareLink, shareUrl } from '../services/shareLinks';
 import type { AppDeps } from './deps';
 import { API_PREFIX } from './deps';
@@ -128,11 +128,20 @@ export function uiRoutes(deps: AppDeps) {
       return { id, kind };
     });
 
-    // ── Item state (owner). Checklist ticks only: gift reservations are NEVER exposed to the owner. ──
+    // ── Item state (owner). Gift reservations reach the owner ONLY through /revealed-claims. ──
     app.get('/manuals/:id/checks', { onRequest: auth.read }, async (request) => {
       const manual = await repo.getManual(uuidParam(request.params, 'id'));
       if (!manual) throw new HttpError(404, 'NotFound', 'Manual not found');
       return { checks: await checklistState(repo, manual) };
+    });
+
+    // Reservations at least CLAIM_REVEAL_AFTER_DAYS old, with the reserver's name (writers only). Younger ones
+    // are excluded in SQL and leave no trace in the response (no count, no hint).
+    app.get('/manuals/:id/revealed-claims', { onRequest: auth.write }, async (request, reply) => {
+      const manual = await repo.getManual(uuidParam(request.params, 'id'));
+      if (!manual) throw new HttpError(404, 'NotFound', 'Manual not found');
+      reply.header('Cache-Control', 'no-store');
+      return revealedClaims(repo, manual);
     });
 
     app.put('/manuals/:id/items/:itemId/check', { onRequest: auth.write }, async (request) => {

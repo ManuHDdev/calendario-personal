@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'crypto';
-import type { ManualRepository } from '../db/repository';
+import type { ManualRepository, RevealedClaimRow } from '../db/repository';
+import { CLAIM_REVEAL_AFTER_DAYS } from '../domain/claims';
 import { isItemId, itemIds } from '../domain/content';
 import type { Manual } from '../domain/types';
 import { HttpError } from '../errors';
@@ -36,10 +37,31 @@ export async function checklistState(repo: ManualRepository, manual: Manual): Pr
 }
 
 /**
- * Gift reservations. Called ONLY from the public routes: the owner must never learn what was reserved.
- * Empty for any kind other than gift_list, so switching a list's kind back and forth leaks nothing.
+ * Gift reservations old enough for the owner to see (CLAIM_REVEAL_AFTER_DAYS, compared in SQL with the DB
+ * clock), only for gift lists and only for items still in the content. Younger claims are filtered out by the
+ * repository query, so they cannot influence this result in any way.
  */
-export async function giftClaimState(repo: ManualRepository, manual: Manual): Promise<ItemFlags> {
-  if (manual.kind !== 'gift_list') return {};
-  return flagsForContent(manual, await repo.listClaimedItemIds(manual.id));
+export async function revealedClaims(repo: ManualRepository, manual: Manual): Promise<RevealedClaimRow[]> {
+  if (manual.kind !== 'gift_list') return [];
+  const present = itemIds(manual.content);
+  return (await repo.listRevealedClaims(manual.id, CLAIM_REVEAL_AFTER_DAYS)).filter((c) => present.has(c.itemId));
+}
+
+/**
+ * Gift reservations as a link holder sees them (any age): which items are reserved, and which of those were
+ * reserved through THIS link (so the same person can cancel from another device). Never names, dates or other
+ * links. Called ONLY from the public routes. Empty for any kind other than gift_list, so switching a list's
+ * kind back and forth leaks nothing.
+ */
+export async function giftClaimState(
+  repo: ManualRepository,
+  manual: Manual,
+  shareLinkId: string,
+): Promise<{ claims: ItemFlags; ownLinkClaims: ItemFlags }> {
+  if (manual.kind !== 'gift_list') return { claims: {}, ownLinkClaims: {} };
+  const all = await repo.listClaims(manual.id);
+  return {
+    claims: flagsForContent(manual, all.map((c) => c.itemId)),
+    ownLinkClaims: flagsForContent(manual, all.filter((c) => c.shareLinkId === shareLinkId).map((c) => c.itemId)),
+  };
 }

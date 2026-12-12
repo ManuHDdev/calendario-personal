@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { parseClaimerName } from '../domain/claims';
 import { isUuid, referencedImageIds } from '../domain/content';
 import { FONT_MIME } from '../domain/fileTypes';
 import type { FontRow, Manual, ShareLink } from '../domain/types';
@@ -50,10 +51,11 @@ export const DEFAULT_PUBLIC_LIMITS: Required<PublicRateLimits> = {
 const CLAIM_SECRET_HEADER = 'x-claim-secret';
 const checkSchema = z.object({ checked: z.boolean() }).strict();
 const releaseSchema = z.object({ claimSecret: z.string().optional() }).strict();
+const claimSchema = z.object({ name: z.unknown().optional() }).strict();
 
-/** Per-kind item state a link holder sees. Gift reservations only ever leave the server through here. */
+/** Per-kind item state a link holder sees: which items are reserved, never by whom or when. */
 async function itemState(deps: AppDeps, link: ShareLink, manual: Manual) {
-  if (manual.kind === 'gift_list') return { claims: await giftClaimState(deps.repo, manual) };
+  if (manual.kind === 'gift_list') return giftClaimState(deps.repo, manual, link.id);
   if (manual.kind === 'checklist') return { checks: await checklistState(deps.repo, manual), canCheck: link.allow_check };
   return {};
 }
@@ -124,27 +126,37 @@ export function publicRoutes(deps: AppDeps, overrides: PublicRateLimits = DEFAUL
     // ── Gift lists: reserve / release ──────────────────────────────────────
     app.post('/:token/items/:itemId/claim', async (request, reply) => {
       countWrite(request);
-      const { manual } = await resolve(request);
+      const { link, manual } = await resolve(request);
       requireKind(manual, 'gift_list');
       const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);
+      // Name and link are stored for the owner (revealed only after CLAIM_REVEAL_AFTER_DAYS), never sent back.
+      const claimerName = parseClaimerName(claimSchema.parse(request.body ?? {}).name);
       const claimSecret = generateClaimSecret();
-      if (!(await repo.claimItem(manual.id, itemId, hashClaimSecret(claimSecret)))) {
+      const claimed = await repo.claimItem({
+        manualId: manual.id,
+        itemId,
+        secretHash: hashClaimSecret(claimSecret),
+        claimerName,
+        shareLinkId: link.id,
+      });
+      if (!claimed) {
         return reply.code(409).send({ error: 'AlreadyReserved', message: 'Alguien se te ha adelantado' });
       }
       // The secret travels once, in this response body; the browser keeps it to be able to release.
       return reply.code(201).send({ claimSecret });
     });
 
-    // The secret comes in a header or the JSON body, never in the URL (URLs end up in logs and history).
+    // Released by the browser that reserved (its secret, in a header or the JSON body, never in the URL: URLs
+    // end up in logs and history) OR by anyone using the same share link the reservation was made through.
     app.delete('/:token/items/:itemId/claim', async (request, reply) => {
       countWrite(request);
-      const { manual } = await resolve(request);
+      const { link, manual } = await resolve(request);
       requireKind(manual, 'gift_list');
       const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);
       const header = request.headers[CLAIM_SECRET_HEADER];
       const secret = typeof header === 'string' ? header : releaseSchema.parse(request.body ?? {}).claimSecret;
-      if (!isClaimSecretShaped(secret)) throw new HttpError(403, 'Forbidden', 'Esta reserva no es tuya');
-      const result = await repo.releaseClaim(manual.id, itemId, hashClaimSecret(secret));
+      const secretHash = isClaimSecretShaped(secret) ? hashClaimSecret(secret) : null;
+      const result = await repo.releaseClaim(manual.id, itemId, { secretHash, shareLinkId: link.id });
       if (result === 'not_found') throw new HttpError(404, 'NotFound', 'No reservation for this item');
       if (result === 'forbidden') throw new HttpError(403, 'Forbidden', 'Esta reserva no es tuya');
       return reply.code(204).send();

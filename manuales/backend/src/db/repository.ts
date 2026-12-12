@@ -31,6 +31,30 @@ export type UpdateManualResult =
 
 export type ReleaseClaimResult = 'released' | 'not_found' | 'forbidden';
 
+/** A gift reservation as link holders may learn about it: the item and the link it was made through. */
+export interface ClaimRef {
+  itemId: string;
+  /** null for reservations made before links were recorded. */
+  shareLinkId: string | null;
+}
+
+/** What a request releasing a reservation can prove: the browser's secret and/or the link it comes through. */
+export interface ReleaseProof {
+  secretHash: string | null;
+  shareLinkId: string;
+}
+
+/** A gift reservation old enough to be shown to the owner. */
+export interface RevealedClaimRow {
+  itemId: string;
+  /** null: no name given, or a reservation made before names were asked. */
+  name: string | null;
+  /** Label of the share link it was made through; null when unknown or the label is empty. */
+  linkLabel: string | null;
+  linkRevoked: boolean;
+  reservedAt: string;
+}
+
 /** Persistence port. `PgManualRepository` in production, an in-memory fake in tests. */
 export interface ManualRepository {
   listManuals(): Promise<ManualSummary[]>;
@@ -67,12 +91,20 @@ export interface ManualRepository {
   revokeShareLink(id: string): Promise<ShareLink | null>;
   touchShareLink(id: string): Promise<void>;
 
-  /** Item ids with a gift reservation. Public API only: never reachable from an owner route. */
-  listClaimedItemIds(manualId: string): Promise<string[]>;
+  /** Gift reservations of any age, with their link. Public API only: never reachable from an owner route. */
+  listClaims(manualId: string): Promise<ClaimRef[]>;
+  /**
+   * Reservations made at least `afterDays` days ago, by the database clock. Younger ones are filtered in the
+   * query itself, so they never reach the caller. The only claim data an owner route may read.
+   */
+  listRevealedClaims(manualId: string, afterDays: number): Promise<RevealedClaimRow[]>;
   /** Atomic: false when the item is already reserved. Throws 404 when the manual is gone. */
-  claimItem(manualId: string, itemId: string, secretHash: string): Promise<boolean>;
-  /** Releases only when the secret hash matches. */
-  releaseClaim(manualId: string, itemId: string, secretHash: string): Promise<ReleaseClaimResult>;
+  claimItem(input: { manualId: string; itemId: string; secretHash: string; claimerName: string | null; shareLinkId: string }): Promise<boolean>;
+  /**
+   * Releases when the secret hash matches OR the request comes through the link the claim was made with
+   * (a claim with no recorded link can only be released with its secret).
+   */
+  releaseClaim(manualId: string, itemId: string, proof: ReleaseProof): Promise<ReleaseClaimResult>;
   clearClaims(manualId: string): Promise<void>;
 
   listCheckedItemIds(manualId: string): Promise<string[]>;
@@ -287,18 +319,36 @@ export class PgManualRepository implements ManualRepository {
     await this.pool.query('UPDATE share_link SET last_used_at = NOW() WHERE id = $1', [id]);
   }
 
-  async listClaimedItemIds(manualId: string) {
-    const { rows } = await this.pool.query('SELECT item_id FROM item_claim WHERE manual_id = $1', [manualId]);
-    return rows.map((r) => String(r.item_id));
+  async listClaims(manualId: string) {
+    const { rows } = await this.pool.query('SELECT item_id, share_link_id FROM item_claim WHERE manual_id = $1', [manualId]);
+    return rows.map((r) => ({ itemId: String(r.item_id), shareLinkId: r.share_link_id == null ? null : String(r.share_link_id) }));
   }
 
-  async claimItem(manualId: string, itemId: string, secretHash: string) {
+  async listRevealedClaims(manualId: string, afterDays: number) {
+    const { rows } = await this.pool.query(
+      `SELECT c.item_id, c.claimer_name, c.created_at, l.label, l.revoked_at
+       FROM item_claim c LEFT JOIN share_link l ON l.id = c.share_link_id AND l.manual_id = c.manual_id
+       WHERE c.manual_id = $1 AND c.created_at <= NOW() - make_interval(days => $2::int)
+       ORDER BY c.created_at, c.item_id`,
+      [manualId, afterDays],
+    );
+    return rows.map((r) => ({
+      itemId: String(r.item_id),
+      name: r.claimer_name == null ? null : String(r.claimer_name),
+      linkLabel: r.label ? String(r.label) : null,
+      linkRevoked: r.revoked_at != null,
+      reservedAt: iso(r.created_at),
+    }));
+  }
+
+  async claimItem(input: { manualId: string; itemId: string; secretHash: string; claimerName: string | null; shareLinkId: string }) {
     try {
       // One statement: of two concurrent claims exactly one inserts, the other hits the primary key.
       const { rows } = await this.pool.query(
-        `INSERT INTO item_claim (manual_id, item_id, claim_secret_hash) VALUES ($1, $2, $3)
+        `INSERT INTO item_claim (manual_id, item_id, claim_secret_hash, claimer_name, share_link_id)
+         VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (manual_id, item_id) DO NOTHING RETURNING item_id`,
-        [manualId, itemId, secretHash],
+        [input.manualId, input.itemId, input.secretHash, input.claimerName, input.shareLinkId],
       );
       return rows.length > 0;
     } catch (err) {
@@ -307,10 +357,12 @@ export class PgManualRepository implements ManualRepository {
     }
   }
 
-  async releaseClaim(manualId: string, itemId: string, secretHash: string): Promise<ReleaseClaimResult> {
+  async releaseClaim(manualId: string, itemId: string, proof: ReleaseProof): Promise<ReleaseClaimResult> {
+    // NULL = NULL is never true, so a missing secret or a legacy claim without a link never matches by accident.
     const r = await this.pool.query(
-      'DELETE FROM item_claim WHERE manual_id = $1 AND item_id = $2 AND claim_secret_hash = $3',
-      [manualId, itemId, secretHash],
+      `DELETE FROM item_claim WHERE manual_id = $1 AND item_id = $2
+         AND (claim_secret_hash = $3 OR share_link_id = $4)`,
+      [manualId, itemId, proof.secretHash, proof.shareLinkId],
     );
     if ((r.rowCount ?? 0) > 0) return 'released';
     const { rows } = await this.pool.query('SELECT 1 FROM item_claim WHERE manual_id = $1 AND item_id = $2', [

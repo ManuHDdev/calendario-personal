@@ -54,12 +54,23 @@ async function newManual(kind?: string, ids: string[] = [A, B]) {
   expect(put.statusCode).toBe(200);
   return id;
 }
-async function share(manualId: string, opts: { allowCheck?: boolean } = {}) {
+async function share(manualId: string, opts: { allowCheck?: boolean; label?: string } = {}) {
   const res = await app.inject({ method: 'POST', url: `${UI}/manuals/${manualId}/share-links`, headers: admin, payload: opts });
   expect(res.statusCode).toBe(201);
   return res.json() as { id: string; token: string; allowCheck: boolean };
 }
-const claim = (token: string, itemId: string) => app.inject({ method: 'POST', url: `${PUB}/${token}/items/${itemId}/claim` });
+/** Pass as `name` to send no name field at all. */
+const NO_NAME = Symbol('no name');
+const claim = (token: string, itemId: string, name: unknown = 'Ana', remoteAddress?: string) =>
+  app.inject({
+    method: 'POST',
+    url: `${PUB}/${token}/items/${itemId}/claim`,
+    payload: name === NO_NAME ? {} : { name },
+    ...(remoteAddress && { remoteAddress }),
+  });
+const DAY = 86_400_000;
+const revealed = (manualId: string, headers = admin) =>
+  app.inject({ method: 'GET', url: `${UI}/manuals/${manualId}/revealed-claims`, headers });
 const release = (token: string, itemId: string, secret?: string, via: 'header' | 'body' = 'header') =>
   app.inject({
     method: 'DELETE',
@@ -120,14 +131,16 @@ describe('gift list reservations', () => {
     const view = (await app.inject({ method: 'GET', url: `${PUB}/${token}` })).json() as Record<string, unknown>;
     expect(view).toMatchObject({ kind: 'gift_list', claims: { [A]: true } });
     expect(JSON.stringify(view)).not.toContain(claimSecret);
-    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: { [A]: true } });
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: { [A]: true }, ownLinkClaims: { [A]: true } });
 
-    expect((await release(token, A, 'X'.repeat(43))).statusCode).toBe(403);
-    expect((await release(token, A, 'garbage')).statusCode).toBe(403);
-    expect((await release(token, A)).statusCode).toBe(403);
+    // Through ANOTHER link of the manual only the secret counts.
+    const other = await share(id);
+    expect((await release(other.token, A, 'X'.repeat(43))).statusCode).toBe(403);
+    expect((await release(other.token, A, 'garbage')).statusCode).toBe(403);
+    expect((await release(other.token, A)).statusCode).toBe(403);
     expect((await release(token, B, claimSecret)).statusCode).toBe(404);
-    expect((await release(token, A, claimSecret, 'body')).statusCode).toBe(204);
-    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: {} });
+    expect((await release(other.token, A, claimSecret, 'body')).statusCode).toBe(204);
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: {}, ownLinkClaims: {} });
 
     const again = await claim(token, A);
     expect(again.statusCode).toBe(201);
@@ -140,7 +153,8 @@ describe('gift list reservations', () => {
     const b = await share(id);
     await claim(a.token, A);
     expect((await claim(b.token, A)).statusCode).toBe(409);
-    expect((await app.inject({ method: 'GET', url: `${PUB}/${b.token}/state` })).json()).toMatchObject({ claims: { [A]: true } });
+    // Another link sees it reserved, but not as its own.
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${b.token}/state` })).json()).toEqual({ kind: 'gift_list', claims: { [A]: true }, ownLinkClaims: {} });
   });
 
   it('404 for an item not in the content, a non-uuid id, or a manual that is not a gift list', async () => {
@@ -159,7 +173,7 @@ describe('gift list reservations', () => {
     const { token } = await share(id);
     await claim(token, A);
     await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, headers: admin, payload: { content: listDoc(B) } });
-    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: {} });
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: {}, ownLinkClaims: {} });
   });
 
   it('revoked and unknown tokens get the same 404 on every item route', async () => {
@@ -178,10 +192,11 @@ describe('gift list reservations', () => {
     expect(new Set(responses.map((r) => r.body)).size).toBe(1);
   });
 
-  it('the owner never sees reservations, not even after switching the kind away and back', async () => {
+  it('the owner never sees reservations younger than 14 days, not even after switching the kind away and back', async () => {
     const id = await newManual('gift_list');
     const { token } = await share(id);
-    await claim(token, A);
+    await claim(token, A, 'Ana Secreta');
+    repo.backdateClaim(id, A, 14 * DAY - 60 * 60_000);
     const ownerBodies = async () =>
       [
         await app.inject({ method: 'GET', url: `${UI}/manuals`, headers: admin }),
@@ -189,11 +204,14 @@ describe('gift list reservations', () => {
         await app.inject({ method: 'GET', url: `${UI}/manuals/${id}/checks`, headers: admin }),
         await app.inject({ method: 'GET', url: `${UI}/manuals/${id}/share-links`, headers: admin }),
         await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, headers: admin, payload: { title: 'x' } }),
+        await revealed(id),
       ].map((r) => r.body);
     for (const kind of ['gift_list', 'checklist', 'manual', 'gift_list']) {
       await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}/kind`, headers: admin, payload: { kind } });
       const bodies = await ownerBodies();
-      for (const body of bodies) expect(body).not.toMatch(/claim|reserv/i);
+      for (const body of bodies) expect(body).not.toMatch(/claim|reserv|Secreta/i);
+      // The reveal endpoint answers exactly as for a list with no reservations at all.
+      expect(bodies[5]).toBe('[]');
       // The checks endpoint never reports a gift reservation as anything.
       expect(JSON.parse(bodies[2])).toEqual({ checks: {} });
     }
@@ -201,7 +219,7 @@ describe('gift list reservations', () => {
     await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}/kind`, headers: admin, payload: { kind: 'checklist' } });
     expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'checklist', checks: {}, canCheck: false });
     await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}/kind`, headers: admin, payload: { kind: 'gift_list' } });
-    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: { [A]: true } });
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toEqual({ kind: 'gift_list', claims: { [A]: true }, ownLinkClaims: { [A]: true } });
   });
 
   it('the owner can wipe all reservations without learning which', async () => {
@@ -235,7 +253,7 @@ describe('gift list reservations', () => {
     // Reads are not affected.
     expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).statusCode).toBe(200);
     // Another client still can write.
-    expect((await app.inject({ method: 'POST', url: `${PUB}/${token}/items/${B}/claim`, remoteAddress: '203.0.113.9' })).statusCode).toBe(201);
+    expect((await claim(token, B, 'Luis', '203.0.113.9')).statusCode).toBe(201);
   });
 
   it('checklist ticks have their own, looser budget, separate from gift writes', async () => {
@@ -347,5 +365,197 @@ describe('checklists', () => {
     expect((await app.inject({ method: 'GET', url: `${PUB}/${token}` })).json()).not.toHaveProperty('checks');
     await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}/kind`, headers: admin, payload: { kind: 'checklist' } });
     expect((await app.inject({ method: 'GET', url: `${UI}/manuals/${id}/checks`, headers: admin })).json()).toEqual({ checks: { [A]: true } });
+  });
+});
+
+describe('reserver names and the 14-day reveal', () => {
+  it('the name is optional; when given it is trimmed, up to 60 chars, no control/bidi/invisible characters', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id);
+    const bad: unknown[] = [42, {}, ['Ana'], 'x'.repeat(61), 'Ana\u0000', 'Ana\nLuis', 'Ana\u202Eeman', 'A\u200Bna', '\u2066Ana\u2069', 'A\uFEFFna', '\u3164'];
+    for (const name of bad) {
+      const res = await claim(token, A, name);
+      expect(res.statusCode, JSON.stringify(name)).toBe(400);
+    }
+    // Unknown body fields are refused too.
+    const extra = await app.inject({ method: 'POST', url: `${PUB}/${token}/items/${A}/claim`, payload: { name: 'Ana', claimSecret: 'x' } });
+    expect(extra.statusCode).toBe(400);
+    expect(repo.claims.size).toBe(0);
+
+    expect((await claim(token, A, `  ${'ñ'.repeat(60)}  `)).statusCode).toBe(201);
+    expect([...repo.claims.values()][0].name).toBe('ñ'.repeat(60));
+    expect((await claim(token, B, '  Ana María 🎁 ')).statusCode).toBe(201);
+    expect(repo.claims.get(`${id}:${B}`)!.name).toBe('Ana María 🎁');
+
+    // No name, null or blank: reserved without a name.
+    const third = await newManual('gift_list', [A, B, GONE]);
+    const t3 = (await share(third)).token;
+    expect((await claim(t3, A, NO_NAME)).statusCode).toBe(201);
+    expect((await claim(t3, B, null)).statusCode).toBe(201);
+    expect((await claim(t3, GONE, '   ')).statusCode).toBe(201);
+    for (const item of [A, B, GONE]) expect(repo.claims.get(`${third}:${item}`)!.name).toBeNull();
+  });
+
+  it('a name problem on an unknown token is still the uniform 404 (the token is checked first)', async () => {
+    expect((await claim('Z'.repeat(43), A, 42)).statusCode).toBe(404);
+  });
+
+  it('the name and the date never leave through any public response', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id, { label: 'Etiqueta Secreta' });
+    const res = await claim(token, A, 'Nombre Muy Raro');
+    repo.backdateClaim(id, A, 30 * DAY);
+    const publicBodies = [
+      res.body,
+      (await app.inject({ method: 'GET', url: `${PUB}/${token}` })).body,
+      (await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).body,
+      (await claim(token, A, 'Otro')).body,
+    ];
+    for (const body of publicBodies) {
+      expect(body).not.toContain('Nombre Muy Raro');
+      expect(body).not.toMatch(/reservedAt|created_at|claimer|linkLabel|Etiqueta/i);
+    }
+    expect(Object.keys(JSON.parse(publicBodies[0]))).toEqual(['claimSecret']);
+    expect(JSON.parse(publicBodies[2])).toEqual({ kind: 'gift_list', claims: { [A]: true }, ownLinkClaims: { [A]: true } });
+  });
+
+  it('reveals a claim only once it is 14 days old: nothing at 13d23h, name and date at 14d+', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id);
+    await claim(token, A, 'Ana');
+    await claim(token, B, 'Luis');
+    repo.backdateClaim(id, A, 14 * DAY - 60 * 60_000); // 13 days 23 hours
+    const empty = await revealed(id);
+    expect(empty.statusCode).toBe(200);
+    expect(empty.headers['cache-control']).toBe('no-store');
+    expect(empty.json()).toEqual([]);
+
+    repo.backdateClaim(id, A, 60 * 60_000 + 60_000); // now 14 days and 1 minute
+    const one = (await revealed(id)).json() as { itemId: string; name: string | null; reservedAt: string }[];
+    expect(one).toEqual([{ itemId: A, name: 'Ana', linkLabel: null, linkRevoked: false, reservedAt: expect.any(String) }]);
+    expect(Date.now() - Date.parse(one[0].reservedAt)).toBeGreaterThanOrEqual(14 * DAY);
+  });
+
+  it('the reveal carries the link label and whether it was revoked; revoking keeps the claim', async () => {
+    const id = await newManual('gift_list');
+    const tia = await share(id, { label: 'Tía Ana' });
+    const amigos = await share(id, { label: 'Amigos' });
+    await claim(tia.token, A, 'Ana');
+    await claim(amigos.token, B, NO_NAME);
+    repo.backdateClaim(id, A, 18 * DAY);
+    repo.backdateClaim(id, B, 15 * DAY);
+    expect((await app.inject({ method: 'DELETE', url: `${UI}/share-links/${amigos.id}`, headers: admin })).statusCode).toBe(204);
+    expect((await revealed(id)).json()).toEqual([
+      { itemId: A, name: 'Ana', linkLabel: 'Tía Ana', linkRevoked: false, reservedAt: expect.any(String) },
+      { itemId: B, name: null, linkLabel: 'Amigos', linkRevoked: true, reservedAt: expect.any(String) },
+    ]);
+    // Still reserved for everyone else.
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${tia.token}/state` })).json()).toEqual({
+      kind: 'gift_list',
+      claims: { [A]: true, [B]: true },
+      ownLinkClaims: { [A]: true },
+    });
+  });
+
+  it('a legacy claim without a name is revealed with name null', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id);
+    await claim(token, A, 'Ana');
+    Object.assign(repo.claims.get(`${id}:${A}`)!, { name: null, shareLinkId: null });
+    repo.backdateClaim(id, A, 20 * DAY);
+    expect((await revealed(id)).json()).toEqual([{ itemId: A, name: null, linkLabel: null, linkRevoked: false, reservedAt: expect.any(String) }]);
+  });
+
+  it('cancelling removes a revealed claim; re-reserving restarts the 14 days', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id);
+    const { claimSecret } = (await claim(token, A, 'Ana')).json() as { claimSecret: string };
+    repo.backdateClaim(id, A, 15 * DAY);
+    expect((await revealed(id)).json()).toHaveLength(1);
+    expect((await release(token, A, claimSecret)).statusCode).toBe(204);
+    expect((await revealed(id)).json()).toEqual([]);
+    expect((await claim(token, A, 'Luis')).statusCode).toBe(201);
+    expect((await revealed(id)).json()).toEqual([]);
+  });
+
+  it('only items in the current content, only gift lists, and "Borrar todas las reservas" clears them', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id);
+    await claim(token, A, 'Ana');
+    await claim(token, B, 'Luis');
+    repo.backdateClaim(id, A, 15 * DAY);
+    repo.backdateClaim(id, B, 15 * DAY);
+    await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, headers: admin, payload: { content: listDoc(B) } });
+    expect((await revealed(id)).json()).toEqual([{ itemId: B, name: 'Luis', linkLabel: null, linkRevoked: false, reservedAt: expect.any(String) }]);
+    await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}/kind`, headers: admin, payload: { kind: 'checklist' } });
+    expect((await revealed(id)).json()).toEqual([]);
+    await app.inject({ method: 'PUT', url: `${UI}/manuals/${id}/kind`, headers: admin, payload: { kind: 'gift_list' } });
+    await app.inject({ method: 'DELETE', url: `${UI}/manuals/${id}/claims`, headers: admin });
+    expect((await revealed(id)).json()).toEqual([]);
+  });
+
+  it('write roles only: manuales_invitado gets 403, no role 401, unknown manual 404', async () => {
+    const id = await newManual('gift_list');
+    expect((await revealed(id, invitado)).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: `${UI}/manuals/${id}/revealed-claims` })).statusCode).toBe(401);
+    expect((await revealed('00000000-0000-4000-8000-000000000000')).statusCode).toBe(404);
+    expect((await revealed('nope')).statusCode).toBe(404);
+  });
+});
+
+describe('cancelling through the share link', () => {
+  it('the same link cancels without the secret (another device); a different link cannot', async () => {
+    const id = await newManual('gift_list');
+    const mine = await share(id, { label: 'Tía Ana' });
+    const other = await share(id, { label: 'Amigos' });
+    await claim(mine.token, A, 'Ana');
+    expect((await release(other.token, A)).statusCode).toBe(403);
+    expect((await release(other.token, A, 'X'.repeat(43))).statusCode).toBe(403);
+    expect((await release(mine.token, A)).statusCode).toBe(204);
+    expect(repo.claims.size).toBe(0);
+    // A wrong (stale) secret through the same link: the link still counts.
+    await claim(mine.token, B);
+    expect((await release(mine.token, B, 'Y'.repeat(43))).statusCode).toBe(204);
+  });
+
+  it('a claim made through a revoked link can only be cancelled with its secret', async () => {
+    const id = await newManual('gift_list');
+    const gone = await share(id);
+    const other = await share(id);
+    const { claimSecret } = (await claim(gone.token, A)).json() as { claimSecret: string };
+    await app.inject({ method: 'DELETE', url: `${UI}/share-links/${gone.id}`, headers: admin });
+    expect((await release(gone.token, A)).statusCode).toBe(404); // the revoked link itself no longer resolves
+    expect((await release(other.token, A)).statusCode).toBe(403);
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${other.token}/state` })).json()).toEqual({
+      kind: 'gift_list',
+      claims: { [A]: true },
+      ownLinkClaims: {},
+    });
+    expect((await release(other.token, A, claimSecret)).statusCode).toBe(204);
+  });
+
+  it('a legacy claim with no recorded link can only be cancelled with its secret', async () => {
+    const id = await newManual('gift_list');
+    const { token } = await share(id);
+    const { claimSecret } = (await claim(token, A)).json() as { claimSecret: string };
+    repo.claims.get(`${id}:${A}`)!.shareLinkId = null;
+    expect((await app.inject({ method: 'GET', url: `${PUB}/${token}/state` })).json()).toMatchObject({ ownLinkClaims: {} });
+    expect((await release(token, A)).statusCode).toBe(403);
+    expect((await release(token, A, claimSecret)).statusCode).toBe(204);
+  });
+
+  it('the viewer learns which claims are through its own link, never names or labels', async () => {
+    const id = await newManual('gift_list');
+    const tia = await share(id, { label: 'Tía Ana' });
+    const amigos = await share(id, { label: 'Amigos' });
+    await claim(tia.token, A, 'Ana');
+    await claim(amigos.token, B, 'Luis');
+    for (const [link, own] of [[tia, A], [amigos, B]] as const) {
+      const full = await app.inject({ method: 'GET', url: `${PUB}/${link.token}` });
+      const state = await app.inject({ method: 'GET', url: `${PUB}/${link.token}/state` });
+      expect(state.json()).toEqual({ kind: 'gift_list', claims: { [A]: true, [B]: true }, ownLinkClaims: { [own]: true } });
+      expect(full.json()).toMatchObject({ claims: { [A]: true, [B]: true }, ownLinkClaims: { [own]: true } });
+      for (const body of [full.body, state.body]) expect(body).not.toMatch(/Ana|Luis|Amigos|Tía|share_link|linkId/);
+    }
   });
 });
