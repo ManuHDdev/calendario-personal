@@ -264,6 +264,29 @@ describe('gift list reservations', () => {
   });
 });
 
+describe('CORS', () => {
+  it('a cross-origin release may send X-Claim-Secret (preflight allows it)', async () => {
+    await app.close();
+    repo = new FakeRepo();
+    const deny: Hook = async (_req, reply) => {
+      reply.code(401).send({ error: 'Unauthorized' });
+    };
+    app = await buildApp({ repo, store: new FakeStore(), auth: { read: deny, readMedia: deny, write: deny } }, { corsOrigins: ['https://example.test'] });
+    const res = await app.inject({
+      method: 'OPTIONS',
+      url: `${PUB}/${'T'.repeat(43)}/items/${A}/claim`,
+      headers: {
+        origin: 'https://example.test',
+        'access-control-request-method': 'DELETE',
+        'access-control-request-headers': 'x-claim-secret',
+      },
+    });
+    expect(res.statusCode).toBe(204);
+    expect(res.headers['access-control-allow-origin']).toBe('https://example.test');
+    expect(String(res.headers['access-control-allow-headers']).toLowerCase().split(/,\s*/)).toContain('x-claim-secret');
+  });
+});
+
 describe('checklists', () => {
   it('the owner ticks and unticks, sees the state, and invitado can read but not tick', async () => {
     const id = await newManual('checklist');
