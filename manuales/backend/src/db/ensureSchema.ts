@@ -53,6 +53,44 @@ CREATE TABLE IF NOT EXISTS font (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (family, weight, style)
 );
+
+-- Manual kind: a plain manual, a gift list (item cards reserved by link holders, hidden from the owner) or a
+-- checklist (item cards ticked off). Existing rows become 'manual' through the column default. The CHECK is
+-- added separately and only once (named, looked up in pg_constraint): an inline constraint on ADD COLUMN IF
+-- NOT EXISTS can be re-added on every start by some Postgres versions.
+ALTER TABLE manual ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'manual';
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'manual_kind_check' AND conrelid = 'manual'::regclass
+  ) THEN
+    ALTER TABLE manual ADD CONSTRAINT manual_kind_check CHECK (kind IN ('manual', 'gift_list', 'checklist'));
+  END IF;
+END
+$$;
+
+-- Per-link permission for checklists: link holders may tick items only when the owner allowed it.
+ALTER TABLE share_link ADD COLUMN IF NOT EXISTS allow_check BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- Gift reservations, shared by every share link of the manual. No names are stored, only the SHA-256 of the
+-- secret handed to the browser that reserved (so only that browser can release it). Never exposed to the
+-- owner. Claims of items later removed from the content are ignored (the API filters by the current content).
+CREATE TABLE IF NOT EXISTS item_claim (
+  manual_id         UUID NOT NULL REFERENCES manual(id) ON DELETE CASCADE,
+  item_id           UUID NOT NULL,
+  claim_secret_hash TEXT NOT NULL,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (manual_id, item_id)
+);
+
+-- Checklist ticks. Kept out of the TipTap content so ticking never conflicts with content saves.
+CREATE TABLE IF NOT EXISTS item_check (
+  manual_id  UUID NOT NULL REFERENCES manual(id) ON DELETE CASCADE,
+  item_id    UUID NOT NULL,
+  checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (manual_id, item_id)
+);
 `;
 
 export async function ensureSchema(): Promise<void> {

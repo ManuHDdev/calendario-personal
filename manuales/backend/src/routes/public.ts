@@ -1,8 +1,17 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import { isUuid, referencedImageIds } from '../domain/content';
 import { FONT_MIME } from '../domain/fileTypes';
-import type { FontRow } from '../domain/types';
+import type { FontRow, Manual, ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
+import {
+  checklistState,
+  generateClaimSecret,
+  giftClaimState,
+  hashClaimSecret,
+  isClaimSecretShaped,
+  requireItem,
+} from '../services/items';
 import { RateLimiter } from '../services/rateLimiter';
 import { resolveShareLink } from '../services/shareLinks';
 import type { AppDeps } from './deps';
@@ -16,14 +25,30 @@ export interface PublicRateLimits {
   /** Unknown/revoked-token lookups per IP per window before the IP is blocked outright. */
   maxFailures: number;
   failureWindowMs: number;
+  /** Item writes (reserve/release a gift, tick a checklist item) per IP per window. */
+  maxWrites?: number;
+  writeWindowMs?: number;
 }
 
-export const DEFAULT_PUBLIC_LIMITS: PublicRateLimits = {
+export const DEFAULT_PUBLIC_LIMITS: Required<PublicRateLimits> = {
   max: 300,
   windowMs: 60_000,
   maxFailures: 20,
   failureWindowMs: 10 * 60_000,
+  maxWrites: 30,
+  writeWindowMs: 10 * 60_000,
 };
+
+const CLAIM_SECRET_HEADER = 'x-claim-secret';
+const checkSchema = z.object({ checked: z.boolean() }).strict();
+const releaseSchema = z.object({ claimSecret: z.string().optional() }).strict();
+
+/** Per-kind item state a link holder sees. Gift reservations only ever leave the server through here. */
+async function itemState(deps: AppDeps, link: ShareLink, manual: Manual) {
+  if (manual.kind === 'gift_list') return { claims: await giftClaimState(deps.repo, manual) };
+  if (manual.kind === 'checklist') return { checks: await checklistState(deps.repo, manual), canCheck: link.allow_check };
+  return {};
+}
 
 /**
  * Public, no-auth routes for someone holding a share link. Mounted under /manuales/api/public.
@@ -31,10 +56,22 @@ export const DEFAULT_PUBLIC_LIMITS: PublicRateLimits = {
  * the same 404. A viewer gets the title, the content and ONLY the images the current content references,
  * and only for the manual the link belongs to.
  */
-export function publicRoutes(deps: AppDeps, limits: PublicRateLimits = DEFAULT_PUBLIC_LIMITS) {
+export function publicRoutes(deps: AppDeps, overrides: PublicRateLimits = DEFAULT_PUBLIC_LIMITS) {
   const { repo, store } = deps;
+  const limits = { ...DEFAULT_PUBLIC_LIMITS, ...overrides };
   const perIp = new RateLimiter(limits.max, limits.windowMs);
   const failures = new RateLimiter(limits.maxFailures, limits.failureWindowMs);
+  const writes = new RateLimiter(limits.maxWrites, limits.writeWindowMs);
+
+  /** Tighter budget for item writes, counted before the token is even resolved. */
+  function countWrite(request: FastifyRequest): void {
+    if (!writes.hit(request.ip).allowed) throw new HttpError(429, 'TooManyRequests', 'Too many requests');
+  }
+
+  /** Item routes only exist for the matching kind; otherwise the same 404 as an unknown item. */
+  function requireKind(manual: Manual, kind: Manual['kind']): void {
+    if (manual.kind !== kind) throw new HttpError(404, 'NotFound', 'Item not found');
+  }
 
   async function resolve(request: FastifyRequest) {
     if (failures.blocked(request.ip).blocked) throw new HttpError(429, 'TooManyRequests', 'Too many requests');
@@ -60,7 +97,60 @@ export function publicRoutes(deps: AppDeps, limits: PublicRateLimits = DEFAULT_P
     app.get('/:token', async (request) => {
       const { link, manual } = await resolve(request);
       await repo.touchShareLink(link.id);
-      return { title: manual.title, content: manual.content, updatedAt: manual.updated_at };
+      return {
+        title: manual.title,
+        kind: manual.kind,
+        content: manual.content,
+        updatedAt: manual.updated_at,
+        ...(await itemState(deps, link, manual)),
+      };
+    });
+
+    // Lightweight polling of item state (reservations / ticks) without the content.
+    app.get('/:token/state', async (request) => {
+      const { link, manual } = await resolve(request);
+      return { kind: manual.kind, ...(await itemState(deps, link, manual)) };
+    });
+
+    // ── Gift lists: reserve / release ──────────────────────────────────────
+    app.post('/:token/items/:itemId/claim', async (request, reply) => {
+      countWrite(request);
+      const { manual } = await resolve(request);
+      requireKind(manual, 'gift_list');
+      const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);
+      const claimSecret = generateClaimSecret();
+      if (!(await repo.claimItem(manual.id, itemId, hashClaimSecret(claimSecret)))) {
+        return reply.code(409).send({ error: 'AlreadyReserved', message: 'Alguien se te ha adelantado' });
+      }
+      // The secret travels once, in this response body; the browser keeps it to be able to release.
+      return reply.code(201).send({ claimSecret });
+    });
+
+    // The secret comes in a header or the JSON body, never in the URL (URLs end up in logs and history).
+    app.delete('/:token/items/:itemId/claim', async (request, reply) => {
+      countWrite(request);
+      const { manual } = await resolve(request);
+      requireKind(manual, 'gift_list');
+      const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);
+      const header = request.headers[CLAIM_SECRET_HEADER];
+      const secret = typeof header === 'string' ? header : releaseSchema.parse(request.body ?? {}).claimSecret;
+      if (!isClaimSecretShaped(secret)) throw new HttpError(403, 'Forbidden', 'Esta reserva no es tuya');
+      const result = await repo.releaseClaim(manual.id, itemId, hashClaimSecret(secret));
+      if (result === 'not_found') throw new HttpError(404, 'NotFound', 'No reservation for this item');
+      if (result === 'forbidden') throw new HttpError(403, 'Forbidden', 'Esta reserva no es tuya');
+      return reply.code(204).send();
+    });
+
+    // ── Checklists: tick / untick (only links with "Permitir tachar") ──────
+    app.put('/:token/items/:itemId/check', async (request) => {
+      countWrite(request);
+      const { link, manual } = await resolve(request);
+      requireKind(manual, 'checklist');
+      const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);
+      if (!link.allow_check) throw new HttpError(403, 'Forbidden', 'Este enlace no permite tachar');
+      const { checked } = checkSchema.parse(request.body ?? {});
+      await repo.setItemChecked(manual.id, itemId, checked);
+      return { checks: await checklistState(repo, manual) };
     });
 
     app.get('/:token/images/:imageId', async (request, reply) => {

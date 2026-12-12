@@ -3,15 +3,19 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { isUuid, validateContent } from '../domain/content';
 import { FONT_EXT, assertFont, assertImage, parseFamily, parseStyle, parseWeight } from '../domain/fileTypes';
-import type { FontRow, ShareLink } from '../domain/types';
+import { MANUAL_KINDS, type FontRow, type ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
+import { checklistState, requireItem } from '../services/items';
 import { createShareLink, shareUrl } from '../services/shareLinks';
 import type { AppDeps } from './deps';
 import { API_PREFIX } from './deps';
 import { fontPath, imagePath, readSingleUpload, sendStored } from './files';
 
 const titleSchema = z.string().trim().max(200);
-const createSchema = z.object({ title: titleSchema.optional() }).strict();
+const kindSchema = z.enum(MANUAL_KINDS);
+const createSchema = z.object({ title: titleSchema.optional(), kind: kindSchema.optional() }).strict();
+const setKindSchema = z.object({ kind: kindSchema }).strict();
+const checkSchema = z.object({ checked: z.boolean() }).strict();
 const updateSchema = z
   .object({
     title: titleSchema.optional(),
@@ -21,7 +25,10 @@ const updateSchema = z
   })
   .strict()
   .refine((b) => b.title !== undefined || b.content !== undefined, { message: 'Nothing to update' });
-const shareSchema = z.object({ label: z.string().trim().max(100).optional() }).strict();
+const shareSchema = z
+  .object({ label: z.string().trim().max(100).optional(), allowCheck: z.boolean().optional() })
+  .strict();
+const shareUpdateSchema = z.object({ allowCheck: z.boolean() }).strict();
 
 /** Route params that must be UUIDs: anything else is simply "not found". */
 function uuidParam(params: unknown, key: string): string {
@@ -40,6 +47,7 @@ function presentLink(l: ShareLink) {
     revokedAt: l.revoked_at,
     lastUsedAt: l.last_used_at,
     active: !l.revoked_at,
+    allowCheck: l.allow_check,
   };
 }
 
@@ -80,8 +88,8 @@ export function uiRoutes(deps: AppDeps) {
     app.get('/manuals', { onRequest: auth.read }, async () => repo.listManuals());
 
     app.post('/manuals', { onRequest: auth.write }, async (request, reply) => {
-      const { title } = createSchema.parse(request.body ?? {});
-      const manual = await repo.createManual(title || 'Sin título');
+      const { title, kind } = createSchema.parse(request.body ?? {});
+      const manual = await repo.createManual(title || 'Sin título', kind ?? 'manual');
       return reply.code(201).send(manual);
     });
 
@@ -106,6 +114,39 @@ export function uiRoutes(deps: AppDeps) {
       }
       const { manual } = result;
       return { id: manual.id, title: manual.title, updated_at: manual.updated_at };
+    });
+
+    // A setting, not an edit: does not bump updated_at, so it never races the editor's content saves.
+    // Stored reservations/ticks are kept; they are simply not shown under another kind.
+    app.put('/manuals/:id/kind', { onRequest: auth.write }, async (request) => {
+      const id = uuidParam(request.params, 'id');
+      const { kind } = setKindSchema.parse(request.body ?? {});
+      if (!(await repo.setManualKind(id, kind))) throw new HttpError(404, 'NotFound', 'Manual not found');
+      return { id, kind };
+    });
+
+    // ── Item state (owner). Checklist ticks only: gift reservations are NEVER exposed to the owner. ──
+    app.get('/manuals/:id/checks', { onRequest: auth.read }, async (request) => {
+      const manual = await repo.getManual(uuidParam(request.params, 'id'));
+      if (!manual) throw new HttpError(404, 'NotFound', 'Manual not found');
+      return { checks: await checklistState(repo, manual) };
+    });
+
+    app.put('/manuals/:id/items/:itemId/check', { onRequest: auth.write }, async (request) => {
+      const manual = await repo.getManual(uuidParam(request.params, 'id'));
+      if (!manual || manual.kind !== 'checklist') throw new HttpError(404, 'NotFound', 'Item not found');
+      const itemId = requireItem(manual, (request.params as { itemId: string }).itemId);
+      const { checked } = checkSchema.parse(request.body ?? {});
+      await repo.setItemChecked(manual.id, itemId, checked);
+      return { checks: await checklistState(repo, manual) };
+    });
+
+    // Wipes every gift reservation of the manual without saying which (or how many) there were.
+    app.delete('/manuals/:id/claims', { onRequest: auth.write }, async (request, reply) => {
+      const id = uuidParam(request.params, 'id');
+      if (!(await repo.getManual(id))) throw new HttpError(404, 'NotFound', 'Manual not found');
+      await repo.clearClaims(id);
+      return reply.code(204).send();
     });
 
     app.delete('/manuals/:id', { onRequest: auth.write }, async (request, reply) => {
@@ -162,10 +203,17 @@ export function uiRoutes(deps: AppDeps) {
 
     app.post('/manuals/:id/share-links', { onRequest: auth.write }, async (request, reply) => {
       const id = uuidParam(request.params, 'id');
-      const { label } = shareSchema.parse(request.body ?? {});
-      const { link, token } = await createShareLink(repo, id, label ?? '');
+      const { label, allowCheck } = shareSchema.parse(request.body ?? {});
+      const { link, token } = await createShareLink(repo, id, label ?? '', allowCheck ?? false);
       // The raw token is returned exactly once; the server keeps only its hash.
       return reply.code(201).send({ ...presentLink(link), token, url: shareUrl(token) });
+    });
+
+    app.patch('/share-links/:id', { onRequest: auth.write }, async (request) => {
+      const { allowCheck } = shareUpdateSchema.parse(request.body ?? {});
+      const link = await repo.setShareLinkAllowCheck(uuidParam(request.params, 'id'), allowCheck);
+      if (!link) throw new HttpError(404, 'NotFound', 'Link not found');
+      return presentLink(link);
     });
 
     app.delete('/share-links/:id', { onRequest: auth.write }, async (request, reply) => {

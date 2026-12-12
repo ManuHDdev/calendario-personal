@@ -6,9 +6,14 @@ export interface DocNode {
   text?: string;
 }
 
+/** What the item cards of a manual mean. See infra/init.sql (manual.kind). */
+export const MANUAL_KINDS = ['manual', 'gift_list', 'checklist'] as const;
+export type ManualKind = (typeof MANUAL_KINDS)[number];
+
 export interface ManualSummary {
   id: string;
   title: string;
+  kind: ManualKind;
   created_at: string;
   updated_at: string;
 }
@@ -36,6 +41,8 @@ export interface ShareLink {
   created_at: string;
   revoked_at: string | null;
   last_used_at: string | null;
+  /** Checklists only: link holders may tick/untick items. */
+  allow_check: boolean;
 }
 
 export type FontFormat = 'truetype' | 'opentype' | 'woff' | 'woff2';

@@ -23,11 +23,12 @@ export async function createShareLink(
   repo: ManualRepository,
   manualId: string,
   label: string,
+  allowCheck = false,
 ): Promise<{ link: ShareLink; token: string }> {
   const manual = await repo.getManual(manualId);
   if (!manual) throw new HttpError(404, 'NotFound', 'Manual not found');
   const token = generateToken();
-  const link = await repo.createShareLink({ manualId, tokenHash: hashToken(token), label });
+  const link = await repo.createShareLink({ manualId, tokenHash: hashToken(token), label, allowCheck });
   return { link, token };
 }
 
