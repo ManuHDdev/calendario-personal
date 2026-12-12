@@ -5,6 +5,7 @@ import { isUuid, validateContent } from '../domain/content';
 import { FONT_EXT, assertFont, assertImage, parseFamily, parseStyle, parseWeight } from '../domain/fileTypes';
 import { MANUAL_KINDS, type FontRow, type ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
+import { saveManualContent } from '../services/imageAdoption';
 import { checklistState, requireItem } from '../services/items';
 import { createShareLink, shareUrl } from '../services/shareLinks';
 import type { AppDeps } from './deps';
@@ -103,7 +104,8 @@ export function uiRoutes(deps: AppDeps) {
       const id = uuidParam(request.params, 'id');
       const body = updateSchema.parse(request.body ?? {});
       const content = body.content === undefined ? undefined : validateContent(body.content);
-      const result = await repo.updateManual(id, { title: body.title, content }, body.baseUpdatedAt);
+      // Image nodes pasted from another manual are copied into this one (see services/imageAdoption.ts).
+      const { result, imageIdMap } = await saveManualContent(repo, store, id, { title: body.title, content }, body.baseUpdatedAt);
       if (result.status === 'not_found') throw new HttpError(404, 'NotFound', 'Manual not found');
       if (result.status === 'conflict') {
         return reply.code(409).send({
@@ -113,7 +115,8 @@ export function uiRoutes(deps: AppDeps) {
         });
       }
       const { manual } = result;
-      return { id: manual.id, title: manual.title, updated_at: manual.updated_at };
+      // imageIdMap (old -> new) lets the editor point its live document at the copies.
+      return { id: manual.id, title: manual.title, updated_at: manual.updated_at, imageIdMap };
     });
 
     // A setting, not an edit: does not bump updated_at, so it never races the editor's content saves.

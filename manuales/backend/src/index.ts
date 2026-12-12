@@ -4,6 +4,7 @@ import { pool } from './db/pool';
 import { PgManualRepository } from './db/repository';
 import { authMiddleware } from './middleware/auth';
 import { FsFileStore } from './services/fileStore';
+import { repairForeignImageReferences } from './services/imageAdoption';
 
 // Manuals are private: familia/invitado have no access. Public viewing only happens through share links.
 const READ_ROLES = ['admin', 'manuales_admin', 'manuales_invitado'];
@@ -17,9 +18,20 @@ async function bootstrap() {
   await ensureSchema();
 
   const store = new FsFileStore(process.env.DATA_DIR || '/data');
+  const repo = new PgManualRepository(pool);
+  // One pass per start: content saved before cross-manual images were adopted on save. A no-op (one image
+  // lookup per manual) once nothing is foreign; a failure is logged and never blocks the start.
+  try {
+    const fixed = await repairForeignImageReferences(repo, store, (manualId, err) =>
+      console.error(`image repair failed for manual ${manualId}:`, err),
+    );
+    if (fixed.manuals > 0) console.log(`image repair: copied ${fixed.images} image(s) into ${fixed.manuals} manual(s)`);
+  } catch (err) {
+    console.error('image repair skipped:', err);
+  }
   const app = await buildApp(
     {
-      repo: new PgManualRepository(pool),
+      repo,
       store,
       auth: {
         read: authMiddleware(READ_ROLES),
