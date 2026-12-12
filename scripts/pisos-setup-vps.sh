@@ -16,7 +16,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 
-VPS_HOST="${VPS_HOST:-87.216.88.165}"
+VPS_HOST="${VPS_HOST:-manuhd.duckdns.org}"
 VPS_PORT="${VPS_PORT:-2269}"
 VPS_USER="${VPS_USER:-manu}"
 REMOTE_DIR="/home/manu/pisos"
