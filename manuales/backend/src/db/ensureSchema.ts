@@ -1,3 +1,4 @@
+import type { Pool } from 'pg';
 import { pool } from './pool';
 
 // Idempotent startup schema. `infra/init.sql` only runs when the Postgres volume
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS item_check (
 );
 `;
 
-export async function ensureSchema(): Promise<void> {
-  await pool.query(SCHEMA_SQL);
+/** `db` defaults to the app pool; the real-Postgres integration test passes its own. */
+export async function ensureSchema(db: Pick<Pool, 'query'> = pool): Promise<void> {
+  await db.query(SCHEMA_SQL);
 }
