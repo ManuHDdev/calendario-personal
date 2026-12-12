@@ -20,6 +20,18 @@ describe('FsFileStore', () => {
     expect(await store.size(`images/${M}/${F}.png`)).toBeNull();
   });
 
+  it('copies a file to another manual dir, never overwriting', async () => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'manuales-'));
+    const store = new FsFileStore(dir);
+    const M2 = '33333333-3333-4333-8333-333333333333';
+    await store.write(`images/${M}/${F}.png`, Buffer.from('abc'));
+    await store.copy(`images/${M}/${F}.png`, `images/${M2}/${F}.png`);
+    expect(await store.size(`images/${M2}/${F}.png`)).toBe(3);
+    await expect(store.copy(`images/${M}/${F}.png`, `images/${M2}/${F}.png`)).rejects.toThrow();
+    await store.removeDir(`images/${M}`);
+    expect(await store.size(`images/${M2}/${F}.png`)).toBe(3);
+  });
+
   it('refuses paths that are not server-generated', () => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'manuales-'));
     const store = new FsFileStore(dir);

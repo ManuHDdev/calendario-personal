@@ -41,17 +41,22 @@ export interface ManualRepository {
   /**
    * Optimistic concurrency: with `baseUpdatedAt` the write only applies if the stored updated_at still equals
    * it (compared at millisecond precision, the precision the API exposes). Without it, it always applies.
+   * `newImages` (copies of images adopted from other manuals, see services/imageAdoption.ts) are inserted in
+   * the same transaction, and only when the update itself applies: a conflict or a failure inserts none.
    */
   updateManual(
     id: string,
     patch: { title?: string; content?: DocNode },
     baseUpdatedAt?: string,
+    newImages?: NewImage[],
   ): Promise<UpdateManualResult>;
   deleteManual(id: string): Promise<boolean>;
 
   /** Throws a 404 HttpError when the manual no longer exists (deleted while the upload was in progress). */
   addImage(img: NewImage): Promise<ImageRow>;
   getImage(id: string): Promise<ImageRow | null>;
+  /** Rows for the ids that exist (any manual); unknown ids are simply absent. */
+  getImages(ids: string[]): Promise<ImageRow[]>;
 
   createShareLink(input: { manualId: string; tokenHash: string; label: string; allowCheck?: boolean }): Promise<ShareLink>;
   /** Returns null when the link does not exist. */
@@ -158,10 +163,43 @@ export class PgManualRepository implements ManualRepository {
     id: string,
     patch: { title?: string; content?: DocNode },
     baseUpdatedAt?: string,
+    newImages: NewImage[] = [],
+  ): Promise<UpdateManualResult> {
+    if (newImages.length === 0) return this.applyUpdate(this.pool, id, patch, baseUpdatedAt);
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await this.applyUpdate(client, id, patch, baseUpdatedAt);
+      if (result.status !== 'ok') {
+        await client.query('ROLLBACK');
+        return result;
+      }
+      for (const img of newImages) {
+        await client.query(
+          `INSERT INTO manual_image (id, manual_id, filename, mime, size, original_image_id)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [img.id, img.manualId, img.filename, img.mime, img.size, img.originalImageId ?? null],
+        );
+      }
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async applyUpdate(
+    db: Pick<Pool, 'query'>,
+    id: string,
+    patch: { title?: string; content?: DocNode },
+    baseUpdatedAt?: string,
   ): Promise<UpdateManualResult> {
     // The check and the write are one statement, so two concurrent saves from the same base cannot both win.
     // updated_at is microsecond-precise in Postgres but reaches the client truncated to milliseconds.
-    const { rows } = await this.pool.query(
+    const { rows } = await db.query(
       `UPDATE manual SET
          title = COALESCE($2, title),
          content = COALESCE($3::jsonb, content),
@@ -173,7 +211,7 @@ export class PgManualRepository implements ManualRepository {
       [id, patch.title ?? null, patch.content ? JSON.stringify(patch.content) : null, baseUpdatedAt ?? null],
     );
     if (rows[0]) return { status: 'ok', manual: toManual(rows[0]) };
-    const current = await this.pool.query('SELECT updated_at FROM manual WHERE id = $1', [id]);
+    const current = await db.query('SELECT updated_at FROM manual WHERE id = $1', [id]);
     return current.rows[0] ? { status: 'conflict', updatedAt: iso(current.rows[0].updated_at) } : { status: 'not_found' };
   }
 
@@ -200,6 +238,12 @@ export class PgManualRepository implements ManualRepository {
   async getImage(id: string) {
     const { rows } = await this.pool.query('SELECT * FROM manual_image WHERE id = $1', [id]);
     return rows[0] ? toImage(rows[0]) : null;
+  }
+
+  async getImages(ids: string[]) {
+    if (ids.length === 0) return [];
+    const { rows } = await this.pool.query('SELECT * FROM manual_image WHERE id = ANY($1::uuid[])', [ids]);
+    return rows.map(toImage);
   }
 
   async createShareLink(input: { manualId: string; tokenHash: string; label: string; allowCheck?: boolean }) {

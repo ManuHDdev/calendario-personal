@@ -137,3 +137,18 @@ export function itemIds(doc: DocNode): Set<string> {
   }
   return out;
 }
+
+/**
+ * Copy of the document with every image node whose imageId is a key of `map` pointing at the mapped id.
+ * Everything else (other attrs, key order, unrelated nodes) is kept as is.
+ */
+export function remapImageIds(doc: DocNode, map: ReadonlyMap<string, string>): DocNode {
+  const walk = (n: DocNode): DocNode => {
+    const next: DocNode = { ...n };
+    const id = n.attrs?.imageId;
+    if (n.type === 'image' && typeof id === 'string' && map.has(id)) next.attrs = { ...n.attrs, imageId: map.get(id)! };
+    if (n.content) next.content = n.content.map(walk);
+    return next;
+  };
+  return walk(doc);
+}

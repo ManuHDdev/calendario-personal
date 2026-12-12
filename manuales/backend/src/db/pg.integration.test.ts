@@ -9,12 +9,14 @@
  * - the same on a fresh database created from the current infra/init.sql;
  * - the actual SQL of PgManualRepository: atomic claims under concurrency, release by secret, ticks, kind
  *   changes, ON DELETE CASCADE and the foreign-key (23503) -> 404 mapping;
- * - one public claim round trip over HTTP with the real repository behind it.
+ * - one public claim round trip over HTTP with the real repository behind it;
+ * - adoption of images pasted from another manual (copy on save, transactional rollback, startup repair)
+ *   with the real repository and real files on disk.
  */
 import EmbeddedPostgres from 'embedded-postgres';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -25,6 +27,8 @@ import { HttpError } from '../errors';
 import type { Hook } from '../routes/deps';
 import { hashClaimSecret } from '../services/items';
 import { hashToken } from '../services/shareLinks';
+import { FsFileStore } from '../services/fileStore';
+import { repairForeignImageReferences } from '../services/imageAdoption';
 import { FakeStore } from '../testing/fakes';
 import { ensureSchema } from './ensureSchema';
 import { PgManualRepository } from './repository';
@@ -282,5 +286,150 @@ describe('fresh database from the current infra/init.sql', () => {
     } finally {
       await app.close();
     }
+  });
+});
+
+describe('images pasted from another manual (real Postgres + real files)', () => {
+  let pool: Pool;
+  let filesDir: string;
+  let app: Awaited<ReturnType<typeof buildApp>>;
+  let repo: PgManualRepository;
+  let store: FailingStore;
+  const UI = '/manuales/api/ui';
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9, 8, 7]);
+  const allow: Hook = async () => undefined;
+
+  /** Real filesystem store whose Nth copy can be made to fail. */
+  class FailingStore extends FsFileStore {
+    failCopyAt: number | null = null;
+    private copies = 0;
+    override async copy(from: string, to: string) {
+      if (this.failCopyAt !== null && ++this.copies === this.failCopyAt) throw new Error('disk full');
+      return super.copy(from, to);
+    }
+  }
+
+  const doc = (...ids: string[]) => ({ type: 'doc', content: ids.map((imageId) => ({ type: 'image', attrs: { imageId } })) });
+  const imageIds = async (manualId: string) =>
+    ((await repo.getManual(manualId))!.content.content ?? []).map((n) => n.attrs?.imageId as string);
+  const rowsOf = async (manualId: string) =>
+    (await pool.query('SELECT id FROM manual_image WHERE manual_id = $1', [manualId])).rows.map((r) => String(r.id));
+
+  async function upload(manualId: string, originalImageId?: string) {
+    const b = '----pg';
+    const field = originalImageId ? `--${b}\r\nContent-Disposition: form-data; name="originalImageId"\r\n\r\n${originalImageId}\r\n` : '';
+    const payload = Buffer.concat([
+      Buffer.from(`${field}--${b}\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\nContent-Type: image/png\r\n\r\n`),
+      PNG,
+      Buffer.from(`\r\n--${b}--\r\n`),
+    ]);
+    const res = await app.inject({ method: 'POST', url: `${UI}/manuals/${manualId}/images`, headers: { 'content-type': `multipart/form-data; boundary=${b}` }, payload });
+    expect(res.statusCode).toBe(201);
+    return (res.json() as { id: string }).id;
+  }
+  const save = (id: string, content: unknown, baseUpdatedAt?: string) =>
+    app.inject({ method: 'PUT', url: `${UI}/manuals/${id}`, payload: { content, baseUpdatedAt } });
+
+  beforeAll(async () => {
+    pool = await freshDb('adoption');
+    await ensureSchema(pool);
+    filesDir = await mkdtemp(path.join(tmpdir(), 'manuales-files-'));
+    repo = new PgManualRepository(pool);
+    store = new FailingStore(filesDir);
+    app = await buildApp({ repo, store, auth: { read: allow, readMedia: allow, write: allow } });
+  });
+  afterAll(async () => {
+    await app?.close();
+    await rm(filesDir, { recursive: true, force: true }).catch(() => undefined);
+  });
+
+  it('save copies the image into the manual, the public link serves it, and deleting the source does not break it', async () => {
+    const a = await repo.createManual('A');
+    const b = await repo.createManual('B');
+    const original = await upload(a.id);
+    const crop = await upload(a.id, original);
+
+    const res = await save(b.id, doc(crop), b.updated_at);
+    expect(res.statusCode).toBe(200);
+    const { imageIdMap } = res.json() as { imageIdMap: Record<string, string> };
+    const copy = imageIdMap[crop];
+    expect(await imageIds(b.id)).toEqual([copy]);
+    const copyRow = (await repo.getImage(copy))!;
+    expect(copyRow.manual_id).toBe(b.id);
+    const copiedOriginal = (await repo.getImage(copyRow.original_image_id!))!;
+    expect(copiedOriginal.manual_id).toBe(b.id);
+    expect(await readFile(path.join(filesDir, 'images', b.id, copyRow.filename))).toEqual(PNG);
+
+    const token = 'P'.repeat(43);
+    await repo.createShareLink({ manualId: b.id, tokenHash: hashToken(token), label: '' });
+    const pub = () => app.inject({ method: 'GET', url: `/manuales/api/public/${token}/images/${copy}` });
+    expect((await pub()).statusCode).toBe(200);
+
+    expect((await app.inject({ method: 'DELETE', url: `${UI}/manuals/${a.id}` })).statusCode).toBe(204);
+    expect((await pub()).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `${UI}/images/${copy}/info` })).json()).toMatchObject({
+      originalImageId: copiedOriginal.id,
+    });
+  });
+
+  it('a mid-copy failure leaves no row, no file and no content change; unknown ids are kept', async () => {
+    const a = await repo.createManual('A');
+    const b = await repo.createManual('B');
+    const one = await upload(a.id);
+    const two = await upload(a.id);
+    store.failCopyAt = 2;
+    expect((await save(b.id, doc(one, two))).statusCode).toBe(500);
+    store.failCopyAt = null;
+    expect(await rowsOf(b.id)).toEqual([]);
+    // The dir may exist (created by the first copy) but must be empty.
+    expect(await readdir(path.join(filesDir, 'images', b.id)).catch(() => [])).toEqual([]);
+
+    const unknown = randomUUID();
+    const ok = await save(b.id, doc(unknown));
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ imageIdMap: {} });
+    expect(await imageIds(b.id)).toEqual([unknown]);
+  });
+
+  it('the rows and the content update are one transaction', async () => {
+    const b = await repo.createManual('B');
+    const existing = await upload(b.id);
+    // A duplicate primary key on the second row fails the transaction: nothing of it may remain.
+    const fresh = randomUUID();
+    const err = await repo
+      .updateManual(b.id, { content: doc(fresh) }, undefined, [
+        { id: fresh, manualId: b.id, filename: `${fresh}.png`, mime: 'image/png', size: 1 },
+        { id: existing, manualId: b.id, filename: 'dup.png', mime: 'image/png', size: 1 },
+      ])
+      .catch((e: { code?: string }) => e);
+    expect((err as { code?: string }).code).toBe('23505');
+    expect(await repo.getImage(fresh)).toBeNull();
+    // Content unchanged: still the empty document createManual stored.
+    expect((await repo.getManual(b.id))!.content).toEqual({ type: 'doc', content: [{ type: 'paragraph' }] });
+  });
+
+  it('a stale save inserts no row', async () => {
+    const a = await repo.createManual('A');
+    const b = await repo.createManual('B');
+    const img = await upload(a.id);
+    expect((await save(b.id, doc(img), '2020-01-01T00:00:00.000Z')).statusCode).toBe(409);
+    expect(await rowsOf(b.id)).toEqual([]);
+  });
+
+  it('startup repair fixes pre-existing foreign references and is idempotent', async () => {
+    const a = await repo.createManual('A');
+    const b = await repo.createManual('B');
+    const img = await upload(a.id);
+    await pool.query('UPDATE manual SET content = $2 WHERE id = $1', [b.id, JSON.stringify(doc(img))]);
+
+    const first = await repairForeignImageReferences(repo, store);
+    expect(first.manuals).toBeGreaterThanOrEqual(1);
+    const [copy] = await imageIds(b.id);
+    expect(copy).not.toBe(img);
+    expect((await repo.getImage(copy))!.manual_id).toBe(b.id);
+
+    const updatedAt = (await repo.getManual(b.id))!.updated_at;
+    expect(await repairForeignImageReferences(repo, store)).toEqual({ manuals: 0, images: 0 });
+    expect((await repo.getManual(b.id))!.updated_at).toBe(updatedAt);
   });
 });

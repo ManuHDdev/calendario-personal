@@ -1,13 +1,13 @@
 import type { JSONContent } from '@tiptap/core';
 import type { EditorView } from '@tiptap/pm/view';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, useEditor, type Editor as TiptapEditor } from '@tiptap/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import ShareLinks from '../components/ShareLinks';
 import CropDialog, { type CropDecision, type CropSource } from '../crop/CropDialog';
 import { croppedFileName } from '../crop/cropMath';
-import { replaceImageId, selectedImage } from '../editor/imageNodes';
+import { applyImageIdMap, replaceImageId, selectedImage } from '../editor/imageNodes';
 import { buildExtensions } from '../editor/extensions';
 import { SYSTEM_FONTS, customFontOptions, ensureFontStylesheet, type FontOption } from '../editor/fonts';
 import { contentItemIds, createItemController } from '../editor/itemCard';
@@ -102,13 +102,41 @@ function Editor({ manual }: { manual: Manual }) {
   const [itemError, setItemError] = useState<string | null>(null);
   const latest = useRef<{ title: string; content?: JSONContent }>({ title: manual.title });
   const lastContent = useRef<string | null>(null);
+  const editorRef = useRef<TiptapEditor | null>(null);
+  /** Set while applying a server image-id remap that only mirrors what was just saved (see adoptImageIds). */
+  const remapIsSaved = useRef(false);
+
+  /**
+   * The server copied images pasted from another manual and saved the content pointing at the copies: point
+   * the live document at them too, so later saves (and re-crops) use this manual's ids. When the document has
+   * not changed since the saved payload, the remapped document IS what the server stored, so it must not be
+   * scheduled again (that would be a pointless save and bump updated_at). When there are newer edits, the
+   * remap goes through onUpdate like any change and replaces the pending payload, which would otherwise
+   * still carry the old ids and make the server copy the images a second time.
+   */
+  const adoptImageIds = (savedContent: JSONContent | undefined, map: Record<string, string> | undefined) => {
+    const ed = editorRef.current;
+    if (!ed || ed.isDestroyed || !map || Object.keys(map).length === 0) return;
+    remapIsSaved.current = savedContent !== undefined && lastContent.current === JSON.stringify(savedContent);
+    try {
+      applyImageIdMap(ed, map);
+    } finally {
+      remapIsSaved.current = false;
+    }
+  };
+  const adoptRef = useRef(adoptImageIds);
+  adoptRef.current = adoptImageIds;
 
   const saver = useMemo(() => {
     // Every save carries the updated_at of the last successful one, so a save made from a stale copy
     // (another tab or device saved in between) is refused with 409 instead of overwriting it.
     const versioned = versionedSave<{ title: string; content?: JSONContent }>(
       manual.updated_at,
-      (p, baseUpdatedAt, options) => saveManual(manual.id, { ...p, baseUpdatedAt }, options),
+      async (p, baseUpdatedAt, options) => {
+        const r = await saveManual(manual.id, { ...p, baseUpdatedAt }, options);
+        adoptRef.current(p.content, r.imageIdMap);
+        return r;
+      },
       setUpdatedAt,
     );
     return createSaver<{ title: string; content?: JSONContent }>({
@@ -220,9 +248,13 @@ function Editor({ manual }: { manual: Manual }) {
       if (serialized === lastContent.current) return;
       lastContent.current = serialized;
       latest.current = { ...latest.current, content: json };
+      // Already stored by the server (image-id remap of the payload it just saved): nothing to send.
+      if (remapIsSaved.current) return;
       saver.schedule(latest.current);
     },
   });
+
+  editorRef.current = editor;
 
   const [cropRequest, setCropRequest] = useState<{
     source: CropSource;

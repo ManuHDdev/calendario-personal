@@ -1,4 +1,4 @@
-import { createReadStream, promises as fsp } from 'fs';
+import { constants as fsConstants, createReadStream, promises as fsp } from 'fs';
 import path from 'path';
 import type { Readable } from 'stream';
 
@@ -11,6 +11,8 @@ export interface FileStore {
   /** Size in bytes, or null when the file does not exist. */
   size(relPath: string): Promise<number | null>;
   open(relPath: string): Readable;
+  /** Copies a stored file to a new path. Never overwrites: the destination must not exist. */
+  copy(fromRelPath: string, toRelPath: string): Promise<void>;
   remove(relPath: string): Promise<void>;
   removeDir(relDir: string): Promise<void>;
 }
@@ -50,6 +52,13 @@ export class FsFileStore implements FileStore {
 
   open(relPath: string): Readable {
     return createReadStream(this.resolve(relPath));
+  }
+
+  async copy(fromRelPath: string, toRelPath: string): Promise<void> {
+    const from = this.resolve(fromRelPath);
+    const to = this.resolve(toRelPath);
+    await fsp.mkdir(path.dirname(to), { recursive: true });
+    await fsp.copyFile(from, to, fsConstants.COPYFILE_EXCL);
   }
 
   async remove(relPath: string): Promise<void> {

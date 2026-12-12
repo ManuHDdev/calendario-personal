@@ -94,13 +94,17 @@ export const setItemCheck = (id: string, itemId: string, checked: boolean) =>
   });
 /** Wipes every gift reservation without revealing which there were. */
 export const clearClaims = (id: string) => request<void>(`/manuals/${id}/claims`, { method: 'DELETE' });
-/** `baseUpdatedAt` is the updated_at this client last saw: a stale one makes the server answer 409. */
+/**
+ * `baseUpdatedAt` is the updated_at this client last saw: a stale one makes the server answer 409.
+ * `imageIdMap` (old -> new): images of another manual referenced by the content were copied into this one and
+ * the stored content points at the copies; the editor must do the same with its live document.
+ */
 export const saveManual = (
   id: string,
   patch: { title?: string; content?: unknown; baseUpdatedAt?: string },
   opts: { keepalive?: boolean } = {},
 ) =>
-  request<{ id: string; title: string; updated_at: string }>(
+  request<{ id: string; title: string; updated_at: string; imageIdMap?: Record<string, string> }>(
     `/manuals/${id}`,
     { method: 'PUT', body: JSON.stringify(patch) },
     opts,

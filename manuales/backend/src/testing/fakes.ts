@@ -42,11 +42,26 @@ export class FakeRepo implements ManualRepository {
     this.manuals.set(id, { ...m, kind });
     return true;
   }
-  async updateManual(id: string, patch: { title?: string; content?: DocNode }, baseUpdatedAt?: string): Promise<UpdateManualResult> {
+  /** Test hook: makes the next image insert of an updateManual throw (the whole update must roll back). */
+  failNextImageInsert = false;
+
+  async updateManual(
+    id: string,
+    patch: { title?: string; content?: DocNode },
+    baseUpdatedAt?: string,
+    newImages: NewImage[] = [],
+  ): Promise<UpdateManualResult> {
     const m = this.manuals.get(id);
     if (!m) return { status: 'not_found' };
     if (baseUpdatedAt !== undefined && Date.parse(baseUpdatedAt) !== Date.parse(m.updated_at)) {
       return { status: 'conflict', updatedAt: m.updated_at };
+    }
+    if (newImages.length > 0 && this.failNextImageInsert) {
+      this.failNextImageInsert = false;
+      throw new Error('image insert failed');
+    }
+    for (const img of newImages) {
+      this.images.set(img.id, { id: img.id, manual_id: img.manualId, filename: img.filename, mime: img.mime, size: img.size, created_at: this.now(), original_image_id: img.originalImageId ?? null });
     }
     const next = { ...m, ...(patch.title !== undefined && { title: patch.title }), ...(patch.content && { content: patch.content }), updated_at: this.now() };
     this.manuals.set(id, next);
@@ -69,6 +84,9 @@ export class FakeRepo implements ManualRepository {
   }
   async getImage(id: string) {
     return this.images.get(id) ?? null;
+  }
+  async getImages(ids: string[]) {
+    return ids.flatMap((id) => (this.images.has(id) ? [this.images.get(id)!] : []));
   }
 
   async createShareLink(input: { manualId: string; tokenHash: string; label: string; allowCheck?: boolean }) {
@@ -163,6 +181,9 @@ export class FakeRepo implements ManualRepository {
 
 export class FakeStore implements FileStore {
   files = new Map<string, Buffer>();
+  /** Test hook: the copy number N (1-based) throws, to exercise cleanup of the copies made before it. */
+  failCopyAt: number | null = null;
+  private copies = 0;
 
   async write(relPath: string, data: Buffer) {
     if (this.files.has(relPath)) throw new Error('EEXIST');
@@ -173,6 +194,12 @@ export class FakeStore implements FileStore {
   }
   open(relPath: string) {
     return Readable.from(this.files.get(relPath) ?? Buffer.alloc(0));
+  }
+  async copy(fromRelPath: string, toRelPath: string) {
+    if (this.failCopyAt !== null && ++this.copies === this.failCopyAt) throw new Error('copy failed');
+    const data = this.files.get(fromRelPath);
+    if (!data) throw new Error('ENOENT');
+    await this.write(toRelPath, Buffer.from(data));
   }
   async remove(relPath: string) {
     this.files.delete(relPath);
