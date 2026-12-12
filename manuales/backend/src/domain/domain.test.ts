@@ -4,10 +4,18 @@ import { describe, expect, it, vi } from 'vitest';
 import { SCHEMA_SQL, ensureSchema } from '../db/ensureSchema';
 import { redactUrl } from '../logRedaction';
 import { buildFontCss } from '../routes/public';
-import { referencedImageIds, validateContent } from './content';
+import { itemIds, referencedImageIds, validateContent } from './content';
 import { assertFont, detectFont, detectImage, parseFamily, parseWeight } from './fileTypes';
 
 vi.mock('../db/pool', () => ({ pool: { query: vi.fn() } }));
+
+/** Top-level statements; a DO $$ ... $$ block counts as one (its body has its own semicolons). */
+const statements = (sql: string) =>
+  sql
+    .replace(/\$\$[\s\S]*?\$\$/g, (block) => block.replace(/;/g, ' '))
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 const strip = (sql: string) =>
   sql
@@ -22,10 +30,26 @@ describe('schema', () => {
     const init = readFileSync(path.resolve(__dirname, '../../../infra/init.sql'), 'utf8');
     expect(strip(init)).toBe(strip(SCHEMA_SQL));
   });
-  it('is idempotent (IF NOT EXISTS everywhere)', () => {
-    for (const stmt of SCHEMA_SQL.split(';').map((s) => s.trim()).filter(Boolean)) {
-      expect(stmt).toMatch(/IF NOT EXISTS/);
+  it('is idempotent (IF NOT EXISTS everywhere, including the guarded DO block)', () => {
+    for (const stmt of statements(SCHEMA_SQL)) expect(stmt).toMatch(/IF NOT EXISTS/);
+  });
+  it('adds manual.kind with a default (old rows become "manual") and a once-only named CHECK', () => {
+    const sql = strip(SCHEMA_SQL);
+    expect(sql).toContain("ALTER TABLE manual ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'manual';");
+    expect(sql).toMatch(/IF NOT EXISTS \( SELECT 1 FROM pg_constraint WHERE conname = 'manual_kind_check'/);
+    expect(sql).toContain("ADD CONSTRAINT manual_kind_check CHECK (kind IN ('manual', 'gift_list', 'checklist'))");
+    expect(sql).toContain('ALTER TABLE share_link ADD COLUMN IF NOT EXISTS allow_check BOOLEAN NOT NULL DEFAULT FALSE;');
+  });
+  it('creates item_claim and item_check keyed by (manual_id, item_id), cascading with the manual', () => {
+    const sql = strip(SCHEMA_SQL);
+    for (const table of ['item_claim', 'item_check']) {
+      const stmt = statements(sql).find((s) => s.startsWith(`CREATE TABLE IF NOT EXISTS ${table}`))!;
+      expect(stmt).toContain('REFERENCES manual(id) ON DELETE CASCADE');
+      expect(stmt).toContain('PRIMARY KEY (manual_id, item_id)');
     }
+    // Only a hash of the claim secret, and no names.
+    expect(sql).toContain('claim_secret_hash TEXT NOT NULL');
+    expect(sql).not.toMatch(/item_claim[^;]*\bname\b/);
   });
   it('adds original_image_id to existing databases idempotently, without an inline constraint', () => {
     const sql = strip(SCHEMA_SQL);
@@ -35,7 +59,7 @@ describe('schema', () => {
       sql.indexOf('CREATE TABLE IF NOT EXISTS manual_image'),
     );
     // ADD COLUMN IF NOT EXISTS ... REFERENCES can re-add the FK on every start on some Postgres versions.
-    for (const stmt of SCHEMA_SQL.split(';').filter((s) => /ALTER TABLE/.test(s))) expect(stmt).not.toMatch(/REFERENCES/);
+    for (const stmt of statements(SCHEMA_SQL).filter((s) => /ALTER TABLE/.test(s))) expect(stmt).not.toMatch(/REFERENCES/);
   });
   it('ensureSchema can run on every start (twice in a row) with the same statements', async () => {
     const { pool } = await import('../db/pool');
@@ -46,6 +70,8 @@ describe('schema', () => {
     expect(query).toHaveBeenCalledTimes(2);
     expect(query.mock.calls[0][0]).toBe(query.mock.calls[1][0]);
     expect(query.mock.calls[0][0]).toContain('original_image_id');
+    expect(query.mock.calls[0][0]).toContain('CREATE TABLE IF NOT EXISTS item_claim');
+    expect(query.mock.calls[0][0]).toContain('CREATE TABLE IF NOT EXISTS item_check');
   });
 });
 
@@ -71,6 +97,43 @@ describe('content validation', () => {
     expect(() => validateContent({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] })).toThrow(
       /2 MB/,
     );
+  });
+});
+
+describe('item cards', () => {
+  const A = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-9222-222222222222';
+  const card = (itemId: unknown, extra: Record<string, unknown> = {}) => ({
+    type: 'itemCard',
+    attrs: { itemId, ...extra },
+    content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Regalo' }] }],
+  });
+  const doc = (...content: unknown[]) => ({ type: 'doc', content });
+
+  it('accepts top-level cards with rich content, lists their ids and strips unknown attrs', () => {
+    const d = validateContent(
+      doc(card(A, { onclick: 'x' }), { type: 'paragraph' }, { ...card(B), content: [{ type: 'image', attrs: { imageId: A } }] }),
+    );
+    expect([...itemIds(d)]).toEqual([A, B]);
+    expect(d.content![0].attrs).toEqual({ itemId: A });
+  });
+  it('rejects a missing, malformed, uppercase or non-v4 itemId', () => {
+    for (const id of [undefined, 'x', A.toUpperCase(), '11111111-1111-1111-8111-111111111111']) {
+      expect(() => validateContent(doc(card(id)))).toThrow(/valid itemId/);
+    }
+  });
+  it('rejects duplicate ids within one document', () => {
+    expect(() => validateContent(doc(card(A), card(A)))).toThrow(/Duplicate/);
+  });
+  it('rejects nesting: inside another card, a blockquote or a list', () => {
+    expect(() => validateContent(doc({ ...card(A), content: [card(B)] }))).toThrow(/top level/);
+    expect(() => validateContent(doc({ type: 'blockquote', content: [card(A)] }))).toThrow(/top level/);
+    expect(() =>
+      validateContent(doc({ type: 'bulletList', content: [{ type: 'listItem', content: [card(A)] }] })),
+    ).toThrow(/top level/);
+  });
+  it('rejects an empty card', () => {
+    expect(() => validateContent(doc({ type: 'itemCard', attrs: { itemId: A }, content: [] }))).toThrow(/at least one block/);
   });
 });
 

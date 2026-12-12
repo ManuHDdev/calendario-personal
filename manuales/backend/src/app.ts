@@ -43,8 +43,9 @@ export async function buildApp(deps: AppDeps, options: BuildOptions = {}): Promi
 
   await app.register(cors, {
     origin: options.corsOrigins ?? false,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    // X-Claim-Secret: the public viewer releases a gift reservation with the secret in this header.
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Claim-Secret'],
     credentials: true,
   });
 

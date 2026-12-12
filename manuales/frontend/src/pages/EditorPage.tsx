@@ -2,7 +2,7 @@ import type { JSONContent } from '@tiptap/core';
 import type { EditorView } from '@tiptap/pm/view';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import ShareLinks from '../components/ShareLinks';
 import CropDialog, { type CropDecision, type CropSource } from '../crop/CropDialog';
@@ -10,12 +10,25 @@ import { croppedFileName } from '../crop/cropMath';
 import { replaceImageId, selectedImage } from '../editor/imageNodes';
 import { buildExtensions } from '../editor/extensions';
 import { SYSTEM_FONTS, customFontOptions, ensureFontStylesheet, type FontOption } from '../editor/fonts';
-import ManualView from '../editor/ManualView';
+import { contentItemIds, createItemController } from '../editor/itemCard';
+import { TickTracker, withFlag } from '../items/tickSync';
 import Toolbar from '../editor/Toolbar';
 import { formatDate } from '../lib/format';
 import { createSaver, versionedSave, type SaveStatus } from '../lib/saver';
-import { ApiError, getImageInfo, getManual, imageSrc, listFonts, saveManual, uploadImage } from '../services/api';
-import type { Manual } from '../types';
+import {
+  ApiError,
+  getChecks,
+  getImageInfo,
+  getManual,
+  imageSrc,
+  listFonts,
+  saveManual,
+  setItemCheck,
+  setManualKind,
+  uploadImage,
+} from '../services/api';
+import { KIND_LABEL, type ItemFlags, type Manual, type ManualKind } from '../types';
+import { OwnerReadView } from './ViewPage';
 
 const STATUS_TEXT: Record<SaveStatus, string> = {
   idle: '',
@@ -67,11 +80,7 @@ export default function EditorPage({ canWrite }: { canWrite: boolean }) {
     return (
       <div className="page">
         <AppHeader title={<h1>{manual.title || 'Sin título'}</h1>} backTo="/" />
-        <main className="paper-wrap">
-          <article className="paper">
-            <ManualView content={manual.content} resolveImageSrc={imageSrc} />
-          </article>
-        </main>
+        <OwnerReadView manual={manual} canWrite={false} />
       </div>
     );
   }
@@ -87,6 +96,10 @@ function Editor({ manual }: { manual: Manual }) {
   const [uploading, setUploading] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [kind, setKind] = useState<ManualKind>(manual.kind);
+  const [checks, setChecks] = useState<ItemFlags>({});
+  const [itemIds, setItemIds] = useState(() => contentItemIds(manual.content));
+  const [itemError, setItemError] = useState<string | null>(null);
   const latest = useRef<{ title: string; content?: JSONContent }>({ title: manual.title });
   const lastContent = useRef<string | null>(null);
 
@@ -117,7 +130,62 @@ function Editor({ manual }: { manual: Manual }) {
 
   const insertImages = useRef<(files: File[], pos?: number) => void>(() => undefined);
 
-  const extensions = useMemo(() => buildExtensions({ resolveImageSrc: imageSrc, editable: true }), []);
+  // Checklist ticks live server-side (not in the content), so ticking never races content saves.
+  const toggleCheck = useRef<(itemId: string, checked: boolean) => void>(() => undefined);
+  const ticks = useRef(new TickTracker());
+  // Created ONCE per editor: the extension list (and so the editor) depends on it. Kind and ticks change
+  // in-session through the controller's store, which the card node views subscribe to; the `kind` state is
+  // the single source of truth and is pushed into the controller by the effect below.
+  const [items] = useState(() =>
+    createItemController({ kind: manual.kind }, (itemId, checked) => toggleCheck.current(itemId, checked)),
+  );
+  useEffect(() => items.setKind(kind), [items, kind]);
+  useEffect(() => items.setChecks(checks), [items, checks]);
+  toggleCheck.current = async (itemId, checked) => {
+    setItemError(null);
+    // Optimistic; each answer settles only its own item, and only if not ticked again since (TickTracker).
+    const seq = ticks.current.begin(itemId, checked);
+    setChecks((c) => withFlag(c, itemId, checked));
+    try {
+      const { checks: server } = await setItemCheck(manual.id, itemId, checked);
+      if (ticks.current.finish(itemId, seq)) setChecks((c) => withFlag(c, itemId, server[itemId] === true));
+    } catch (e) {
+      if (!ticks.current.finish(itemId, seq)) return;
+      // An item added a moment ago is not in the saved content yet (404): save first.
+      setItemError(
+        e instanceof ApiError && e.status === 404
+          ? 'Guarda el manual antes de marcar una tarea nueva.'
+          : 'No se pudo guardar el estado de la tarea.',
+      );
+      getChecks(manual.id)
+        .then((r) => setChecks(ticks.current.overlay(r.checks)))
+        .catch(() => undefined);
+    }
+  };
+
+  useEffect(() => {
+    if (kind !== 'checklist') return;
+    getChecks(manual.id)
+      .then((r) => setChecks(ticks.current.overlay(r.checks)))
+      .catch(() => setItemError('No se pudo cargar el estado de las tareas.'));
+  }, [manual.id, kind]);
+
+  async function changeKind(next: ManualKind) {
+    const prev = kind;
+    setKind(next);
+    setItemError(null);
+    try {
+      await setManualKind(manual.id, next);
+    } catch {
+      setKind(prev);
+      setItemError('No se pudo cambiar el tipo.');
+    }
+  }
+
+  const extensions = useMemo(
+    () => buildExtensions({ resolveImageSrc: imageSrc, editable: true, items }),
+    [items],
+  );
   const editor = useEditor({
     extensions,
     content: manual.content,
@@ -147,6 +215,7 @@ function Editor({ manual }: { manual: Manual }) {
     },
     onUpdate: ({ editor: e }) => {
       const json = e.getJSON();
+      setItemIds(contentItemIds(json));
       const serialized = JSON.stringify(json);
       if (serialized === lastContent.current) return;
       lastContent.current = serialized;
@@ -282,6 +351,27 @@ function Editor({ manual }: { manual: Manual }) {
         }
         actions={
           <>
+            <select
+              className="tb-select"
+              aria-label="Tipo"
+              title="Tipo: manual, lista de regalos o lista de tareas"
+              value={kind}
+              onChange={(e) => void changeKind(e.target.value as ManualKind)}
+            >
+              {(Object.keys(KIND_LABEL) as ManualKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+            {kind === 'checklist' && itemIds.length > 0 && (
+              <span className="item-progress__text" title="Tareas hechas">
+                {itemIds.filter((i) => checks[i]).length} / {itemIds.length}
+              </span>
+            )}
+            <Link to={`/m/${manual.id}/ver`} className="btn btn--ghost" onClick={flush}>
+              Ver
+            </Link>
             <span className={`save-status save-status--${status}`} title={saveError ?? `Última edición ${formatDate(updatedAt)}`}>
               {STATUS_TEXT[status]}
             </span>
@@ -301,6 +391,7 @@ function Editor({ manual }: { manual: Manual }) {
           onInsertImage={(f) => insertImages.current([f])}
           onCropImage={() => void recropSelected()}
           uploadingImage={uploading > 0}
+          itemKind={kind}
         />
       )}
       {status === 'conflict' ? (
@@ -308,9 +399,11 @@ function Editor({ manual }: { manual: Manual }) {
           {CONFLICT_MESSAGE}
         </p>
       ) : (
-        (saveError || uploadError) && (
+        (saveError || uploadError || itemError) && (
           <p className="error banner" role="alert">
-            {saveError ? `No se pudo guardar: ${saveError}. Se reintentará con el próximo cambio o al pulsar Guardar.` : uploadError}
+            {saveError
+              ? `No se pudo guardar: ${saveError}. Se reintentará con el próximo cambio o al pulsar Guardar.`
+              : (uploadError ?? itemError)}
           </p>
         )
       )}
@@ -319,7 +412,7 @@ function Editor({ manual }: { manual: Manual }) {
           <EditorContent editor={editor} />
         </article>
       </main>
-      {sharing && <ShareLinks manualId={manual.id} onClose={() => setSharing(false)} />}
+      {sharing && <ShareLinks manualId={manual.id} kind={kind} onClose={() => setSharing(false)} />}
       {cropRequest && (
         <CropDialog
           source={cropRequest.source}

@@ -143,3 +143,36 @@
 .link-popover__error { flex-basis: 100%; font-size: 13px; }
 .link-popover .btn { padding: 6px 10px; }
 .input--invalid { border-color: var(--danger); }
+
+/* ── Item cards (gift lists / checklists) ─────────────────────────────── */
+.btn--small { padding: 4px 10px; font-size: 13px; }
+.item-card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px; margin: 0.8em 0; background: var(--paper); transition: opacity 200ms ease, border-color 200ms ease; }
+.item-card__header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; user-select: none; }
+.item-card__label { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-secondary); }
+.item-card__spacer { flex: 1; }
+.item-card__check { width: 18px; height: 18px; accent-color: var(--accent); cursor: pointer; }
+.item-card__check:disabled { cursor: default; }
+.item-card__check-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+.item-card__body > :first-child { margin-top: 0; }
+.item-card__collapsed { margin: 0; }
+.item-card--checked { opacity: 0.55; }
+/* Editor node view: the body holds the blocks; read views: the body holds a read-only editor (.doc .tiptap). */
+.item-card--checked .item-card__body > :first-child:not(.doc),
+.item-card--checked .item-card__body .tiptap > :first-child { text-decoration: line-through; }
+.item-card--reserved { opacity: 0.55; background: var(--bg-secondary); }
+.item-card--mine { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.doc .item-card .tiptap > * + * { margin-top: 0.6em; }
+.item-badge { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; background: var(--bg-tertiary); color: var(--text-secondary); }
+.item-badge--mine { background: var(--accent); color: var(--bg-primary); }
+.item-progress { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.item-progress__bar { flex: 1; height: 6px; border-radius: 999px; background: var(--bg-tertiary); overflow: hidden; }
+.item-progress__bar > span { display: block; height: 100%; background: var(--accent); transition: width 250ms ease; }
+.item-progress__text { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-secondary); white-space: nowrap; }
+.item-note { width: 100%; max-width: 816px; margin: 0 auto 12px; font-size: 13px; color: var(--text-secondary); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; background: var(--text-primary); color: var(--bg-primary); padding: 10px 16px; border-radius: var(--radius-sm); box-shadow: var(--shadow-lg); font-size: 14px; max-width: calc(100vw - 32px); }
+.kind-badge { font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px; background: var(--bg-tertiary); color: var(--text-secondary); white-space: nowrap; }
+.kind-choice { border: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.kind-choice legend { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.kind-choice__option { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; }
+.check-row { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.link-item__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

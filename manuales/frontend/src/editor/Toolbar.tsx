@@ -1,7 +1,9 @@
 import type { Editor } from '@tiptap/react';
 import { useEditorState } from '@tiptap/react';
 import { useEffect, useRef, useState } from 'react';
+import type { ManualKind } from '../types';
 import type { FontOption } from './fonts';
+import { ITEM_LABEL, isInItemCard } from './itemCard';
 import { currentLinkHref } from './linkCommands';
 import { LinkBubble, LinkEditor } from './LinkPopover';
 import {
@@ -20,6 +22,8 @@ interface Props {
   /** Re-crop the selected image (from its original). */
   onCropImage?: () => void;
   uploadingImage?: boolean;
+  /** Manual kind: lists get the item card button ("Regalo" / "Tarea"); plain manuals do not. */
+  itemKind?: ManualKind;
 }
 
 type Block = 'paragraph' | 'h1' | 'h2' | 'h3' | 'blockquote' | 'codeBlock';
@@ -42,7 +46,7 @@ function Btn(props: { label: string; active?: boolean; disabled?: boolean; onCli
   );
 }
 
-export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, uploadingImage }: Props) {
+export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, uploadingImage, itemKind = 'manual' }: Props) {
   const s = useEditorState({
     editor,
     selector: ({ editor: e }) => {
@@ -74,6 +78,7 @@ export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, upl
         canRedo: e.can().redo(),
         imageSelected: e.isActive('image'),
         linkHref: currentLinkHref(e),
+        inItem: isInItemCard(e),
       };
     },
   });
@@ -260,6 +265,15 @@ export default function Toolbar({ editor, fonts, onInsertImage, onCropImage, upl
             if (f) onInsertImage(f);
           }}
         />
+        {itemKind !== 'manual' && (
+          <Btn
+            label={s.inItem ? `Quitar tarjeta de ${ITEM_LABEL[itemKind].toLowerCase()}` : `Convertir en ${ITEM_LABEL[itemKind].toLowerCase()}`}
+            active={s.inItem}
+            onClick={() => chain().toggleItemCard().run()}
+          >
+            {itemKind === 'gift_list' ? '🎁' : '☑'} {ITEM_LABEL[itemKind]}
+          </Btn>
+        )}
         <Btn label="Borrar formato" onClick={() => chain().unsetAllMarks().clearNodes().run()}>⌫</Btn>
       </div>
 

@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { Readable } from 'stream';
-import type { ManualRepository, NewFont, NewImage, UpdateManualResult } from '../db/repository';
+import type { ManualRepository, NewFont, NewImage, ReleaseClaimResult, UpdateManualResult } from '../db/repository';
 import { EMPTY_DOC } from '../domain/content';
-import type { DocNode, FontRow, ImageRow, Manual, ShareLink } from '../domain/types';
+import type { DocNode, FontRow, ImageRow, Manual, ManualKind, ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
 import type { FileStore } from '../services/fileStore';
 
@@ -12,6 +12,10 @@ export class FakeRepo implements ManualRepository {
   images = new Map<string, ImageRow>();
   links = new Map<string, ShareLink>();
   fonts = new Map<string, FontRow>();
+  /** `${manualId}:${itemId}` -> secret hash */
+  claims = new Map<string, string>();
+  /** `${manualId}:${itemId}` */
+  checks = new Set<string>();
   private tick = 0;
 
   private now(): string {
@@ -21,16 +25,22 @@ export class FakeRepo implements ManualRepository {
   async listManuals() {
     return [...this.manuals.values()]
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
-      .map(({ id, title, created_at, updated_at }) => ({ id, title, created_at, updated_at }));
+      .map(({ id, title, kind, created_at, updated_at }) => ({ id, title, kind, created_at, updated_at }));
   }
   async getManual(id: string) {
     return this.manuals.get(id) ?? null;
   }
-  async createManual(title: string) {
+  async createManual(title: string, kind: ManualKind = 'manual') {
     const t = this.now();
-    const m: Manual = { id: randomUUID(), title, content: EMPTY_DOC, created_at: t, updated_at: t };
+    const m: Manual = { id: randomUUID(), title, kind, content: EMPTY_DOC, created_at: t, updated_at: t };
     this.manuals.set(m.id, m);
     return m;
+  }
+  async setManualKind(id: string, kind: ManualKind) {
+    const m = this.manuals.get(id);
+    if (!m) return false;
+    this.manuals.set(id, { ...m, kind });
+    return true;
   }
   async updateManual(id: string, patch: { title?: string; content?: DocNode }, baseUpdatedAt?: string): Promise<UpdateManualResult> {
     const m = this.manuals.get(id);
@@ -46,6 +56,8 @@ export class FakeRepo implements ManualRepository {
     if (!this.manuals.delete(id)) return false;
     for (const [k, v] of this.images) if (v.manual_id === id) this.images.delete(k);
     for (const [k, v] of this.links) if (v.manual_id === id) this.links.delete(k);
+    for (const k of [...this.claims.keys()]) if (k.startsWith(`${id}:`)) this.claims.delete(k);
+    for (const k of [...this.checks]) if (k.startsWith(`${id}:`)) this.checks.delete(k);
     return true;
   }
 
@@ -59,7 +71,7 @@ export class FakeRepo implements ManualRepository {
     return this.images.get(id) ?? null;
   }
 
-  async createShareLink(input: { manualId: string; tokenHash: string; label: string }) {
+  async createShareLink(input: { manualId: string; tokenHash: string; label: string; allowCheck?: boolean }) {
     const l: ShareLink = {
       id: randomUUID(),
       manual_id: input.manualId,
@@ -68,6 +80,7 @@ export class FakeRepo implements ManualRepository {
       created_at: this.now(),
       revoked_at: null,
       last_used_at: null,
+      allow_check: input.allowCheck ?? false,
     };
     this.links.set(l.id, l);
     return l;
@@ -87,6 +100,44 @@ export class FakeRepo implements ManualRepository {
   async touchShareLink(id: string) {
     const l = this.links.get(id);
     if (l) l.last_used_at = this.now();
+  }
+
+  async setShareLinkAllowCheck(id: string, allowCheck: boolean) {
+    const l = this.links.get(id);
+    if (!l) return null;
+    l.allow_check = allowCheck;
+    return l;
+  }
+
+  async listClaimedItemIds(manualId: string) {
+    return [...this.claims.keys()].filter((k) => k.startsWith(`${manualId}:`)).map((k) => k.slice(manualId.length + 1));
+  }
+  async claimItem(manualId: string, itemId: string, secretHash: string) {
+    if (!this.manuals.has(manualId)) throw new HttpError(404, 'NotFound', 'Not found');
+    const key = `${manualId}:${itemId}`;
+    if (this.claims.has(key)) return false;
+    this.claims.set(key, secretHash);
+    return true;
+  }
+  async releaseClaim(manualId: string, itemId: string, secretHash: string): Promise<ReleaseClaimResult> {
+    const key = `${manualId}:${itemId}`;
+    const stored = this.claims.get(key);
+    if (stored === undefined) return 'not_found';
+    if (stored !== secretHash) return 'forbidden';
+    this.claims.delete(key);
+    return 'released';
+  }
+  async clearClaims(manualId: string) {
+    for (const k of [...this.claims.keys()]) if (k.startsWith(`${manualId}:`)) this.claims.delete(k);
+  }
+  async listCheckedItemIds(manualId: string) {
+    return [...this.checks].filter((k) => k.startsWith(`${manualId}:`)).map((k) => k.slice(manualId.length + 1));
+  }
+  async setItemChecked(manualId: string, itemId: string, checked: boolean) {
+    if (!this.manuals.has(manualId)) throw new HttpError(404, 'NotFound', 'Not found');
+    const key = `${manualId}:${itemId}`;
+    if (checked) this.checks.add(key);
+    else this.checks.delete(key);
   }
 
   async listFonts() {

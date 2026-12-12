@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { EMPTY_DOC } from '../domain/content';
-import type { DocNode, FontRow, ImageRow, Manual, ManualSummary, ShareLink } from '../domain/types';
+import type { DocNode, FontRow, ImageRow, Manual, ManualKind, ManualSummary, ShareLink } from '../domain/types';
 import { HttpError } from '../errors';
 
 export interface NewImage {
@@ -29,11 +29,15 @@ export type UpdateManualResult =
   /** `baseUpdatedAt` did not match: someone saved in between. Carries the stored updated_at. */
   | { status: 'conflict'; updatedAt: string };
 
+export type ReleaseClaimResult = 'released' | 'not_found' | 'forbidden';
+
 /** Persistence port. `PgManualRepository` in production, an in-memory fake in tests. */
 export interface ManualRepository {
   listManuals(): Promise<ManualSummary[]>;
   getManual(id: string): Promise<Manual | null>;
-  createManual(title: string): Promise<Manual>;
+  createManual(title: string, kind?: ManualKind): Promise<Manual>;
+  /** Changes the kind without touching updated_at (it is a setting, not an edit that races content saves). */
+  setManualKind(id: string, kind: ManualKind): Promise<boolean>;
   /**
    * Optimistic concurrency: with `baseUpdatedAt` the write only applies if the stored updated_at still equals
    * it (compared at millisecond precision, the precision the API exposes). Without it, it always applies.
@@ -49,12 +53,26 @@ export interface ManualRepository {
   addImage(img: NewImage): Promise<ImageRow>;
   getImage(id: string): Promise<ImageRow | null>;
 
-  createShareLink(input: { manualId: string; tokenHash: string; label: string }): Promise<ShareLink>;
+  createShareLink(input: { manualId: string; tokenHash: string; label: string; allowCheck?: boolean }): Promise<ShareLink>;
+  /** Returns null when the link does not exist. */
+  setShareLinkAllowCheck(id: string, allowCheck: boolean): Promise<ShareLink | null>;
   listShareLinks(manualId: string): Promise<ShareLink[]>;
   findShareLinkByHash(tokenHash: string): Promise<ShareLink | null>;
   /** Sets revoked_at once. Returns the link (already revoked or not) or null when it does not exist. */
   revokeShareLink(id: string): Promise<ShareLink | null>;
   touchShareLink(id: string): Promise<void>;
+
+  /** Item ids with a gift reservation. Public API only: never reachable from an owner route. */
+  listClaimedItemIds(manualId: string): Promise<string[]>;
+  /** Atomic: false when the item is already reserved. Throws 404 when the manual is gone. */
+  claimItem(manualId: string, itemId: string, secretHash: string): Promise<boolean>;
+  /** Releases only when the secret hash matches. */
+  releaseClaim(manualId: string, itemId: string, secretHash: string): Promise<ReleaseClaimResult>;
+  clearClaims(manualId: string): Promise<void>;
+
+  listCheckedItemIds(manualId: string): Promise<string[]>;
+  /** Idempotent. Throws 404 when the manual is gone. */
+  setItemChecked(manualId: string, itemId: string, checked: boolean): Promise<void>;
 
   listFonts(): Promise<FontRow[]>;
   getFont(id: string): Promise<FontRow | null>;
@@ -67,7 +85,7 @@ const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : Strin
 const isoOrNull = (v: unknown): string | null => (v == null ? null : iso(v));
 
 function toSummary(r: Record<string, unknown>): ManualSummary {
-  return { id: String(r.id), title: String(r.title), created_at: iso(r.created_at), updated_at: iso(r.updated_at) };
+  return { id: String(r.id), title: String(r.title), kind: (r.kind as ManualKind) ?? 'manual', created_at: iso(r.created_at), updated_at: iso(r.updated_at) };
 }
 function toManual(r: Record<string, unknown>): Manual {
   return { ...toSummary(r), content: (r.content as DocNode) ?? EMPTY_DOC };
@@ -92,6 +110,7 @@ function toLink(r: Record<string, unknown>): ShareLink {
     created_at: iso(r.created_at),
     revoked_at: isoOrNull(r.revoked_at),
     last_used_at: isoOrNull(r.last_used_at),
+    allow_check: r.allow_check === true,
   };
 }
 function toFont(r: Record<string, unknown>): FontRow {
@@ -112,7 +131,7 @@ export class PgManualRepository implements ManualRepository {
 
   async listManuals() {
     const { rows } = await this.pool.query(
-      'SELECT id, title, created_at, updated_at FROM manual ORDER BY updated_at DESC',
+      'SELECT id, title, kind, created_at, updated_at FROM manual ORDER BY updated_at DESC',
     );
     return rows.map(toSummary);
   }
@@ -122,12 +141,17 @@ export class PgManualRepository implements ManualRepository {
     return rows[0] ? toManual(rows[0]) : null;
   }
 
-  async createManual(title: string) {
-    const { rows } = await this.pool.query('INSERT INTO manual (title, content) VALUES ($1, $2) RETURNING *', [
-      title,
-      JSON.stringify(EMPTY_DOC),
-    ]);
+  async createManual(title: string, kind: ManualKind = 'manual') {
+    const { rows } = await this.pool.query(
+      'INSERT INTO manual (title, content, kind) VALUES ($1, $2, $3) RETURNING *',
+      [title, JSON.stringify(EMPTY_DOC), kind],
+    );
     return toManual(rows[0]);
+  }
+
+  async setManualKind(id: string, kind: ManualKind) {
+    const r = await this.pool.query('UPDATE manual SET kind = $2 WHERE id = $1', [id, kind]);
+    return (r.rowCount ?? 0) > 0;
   }
 
   async updateManual(
@@ -178,12 +202,20 @@ export class PgManualRepository implements ManualRepository {
     return rows[0] ? toImage(rows[0]) : null;
   }
 
-  async createShareLink(input: { manualId: string; tokenHash: string; label: string }) {
+  async createShareLink(input: { manualId: string; tokenHash: string; label: string; allowCheck?: boolean }) {
     const { rows } = await this.pool.query(
-      'INSERT INTO share_link (manual_id, token_hash, label) VALUES ($1, $2, $3) RETURNING *',
-      [input.manualId, input.tokenHash, input.label],
+      'INSERT INTO share_link (manual_id, token_hash, label, allow_check) VALUES ($1, $2, $3, $4) RETURNING *',
+      [input.manualId, input.tokenHash, input.label, input.allowCheck ?? false],
     );
     return toLink(rows[0]);
+  }
+
+  async setShareLinkAllowCheck(id: string, allowCheck: boolean) {
+    const { rows } = await this.pool.query('UPDATE share_link SET allow_check = $2 WHERE id = $1 RETURNING *', [
+      id,
+      allowCheck,
+    ]);
+    return rows[0] ? toLink(rows[0]) : null;
   }
 
   async listShareLinks(manualId: string) {
@@ -209,6 +241,64 @@ export class PgManualRepository implements ManualRepository {
 
   async touchShareLink(id: string) {
     await this.pool.query('UPDATE share_link SET last_used_at = NOW() WHERE id = $1', [id]);
+  }
+
+  async listClaimedItemIds(manualId: string) {
+    const { rows } = await this.pool.query('SELECT item_id FROM item_claim WHERE manual_id = $1', [manualId]);
+    return rows.map((r) => String(r.item_id));
+  }
+
+  async claimItem(manualId: string, itemId: string, secretHash: string) {
+    try {
+      // One statement: of two concurrent claims exactly one inserts, the other hits the primary key.
+      const { rows } = await this.pool.query(
+        `INSERT INTO item_claim (manual_id, item_id, claim_secret_hash) VALUES ($1, $2, $3)
+         ON CONFLICT (manual_id, item_id) DO NOTHING RETURNING item_id`,
+        [manualId, itemId, secretHash],
+      );
+      return rows.length > 0;
+    } catch (err) {
+      if ((err as { code?: string }).code === '23503') throw new HttpError(404, 'NotFound', 'Not found');
+      throw err;
+    }
+  }
+
+  async releaseClaim(manualId: string, itemId: string, secretHash: string): Promise<ReleaseClaimResult> {
+    const r = await this.pool.query(
+      'DELETE FROM item_claim WHERE manual_id = $1 AND item_id = $2 AND claim_secret_hash = $3',
+      [manualId, itemId, secretHash],
+    );
+    if ((r.rowCount ?? 0) > 0) return 'released';
+    const { rows } = await this.pool.query('SELECT 1 FROM item_claim WHERE manual_id = $1 AND item_id = $2', [
+      manualId,
+      itemId,
+    ]);
+    return rows.length > 0 ? 'forbidden' : 'not_found';
+  }
+
+  async clearClaims(manualId: string) {
+    await this.pool.query('DELETE FROM item_claim WHERE manual_id = $1', [manualId]);
+  }
+
+  async listCheckedItemIds(manualId: string) {
+    const { rows } = await this.pool.query('SELECT item_id FROM item_check WHERE manual_id = $1', [manualId]);
+    return rows.map((r) => String(r.item_id));
+  }
+
+  async setItemChecked(manualId: string, itemId: string, checked: boolean) {
+    if (!checked) {
+      await this.pool.query('DELETE FROM item_check WHERE manual_id = $1 AND item_id = $2', [manualId, itemId]);
+      return;
+    }
+    try {
+      await this.pool.query(
+        'INSERT INTO item_check (manual_id, item_id) VALUES ($1, $2) ON CONFLICT (manual_id, item_id) DO NOTHING',
+        [manualId, itemId],
+      );
+    } catch (err) {
+      if ((err as { code?: string }).code === '23503') throw new HttpError(404, 'NotFound', 'Not found');
+      throw err;
+    }
   }
 
   async listFonts() {

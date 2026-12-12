@@ -16,6 +16,7 @@ const link = (href: string, extra: Record<string, unknown> = {}) => ({ type: 'li
 describe('PublicPage links', () => {
   it('renders safe links as new-tab noopener links and never a javascript: href', async () => {
     vi.mocked(pub.getSharedManual).mockResolvedValue({
+      kind: 'manual',
       title: 'Con enlaces',
       updatedAt: '2026-11-01T10:00:00Z',
       content: {

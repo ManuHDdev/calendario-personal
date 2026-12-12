@@ -30,6 +30,7 @@ describe('PublicPage', () => {
   it('renders the shared manual read-only with token-scoped image URLs, without Keycloak', async () => {
     vi.mocked(pub.getSharedManual).mockResolvedValue({
       title: 'Cómo montar la estantería',
+      kind: 'manual',
       updatedAt: '2026-11-01T10:00:00Z',
       content: {
         type: 'doc',
@@ -71,7 +72,7 @@ describe('ShareLinks', () => {
   it('creates a link, shows the full URL once, and revokes', async () => {
     vi.mocked(api.listShareLinks)
       .mockResolvedValueOnce([])
-      .mockResolvedValue([{ id: 'l1', label: 'Para Ana', createdAt: '2026-11-01T10:00:00Z', revokedAt: null, lastUsedAt: null, active: true }]);
+      .mockResolvedValue([{ id: 'l1', label: 'Para Ana', createdAt: '2026-11-01T10:00:00Z', revokedAt: null, lastUsedAt: null, active: true, allowCheck: false }]);
     vi.mocked(api.createShareLink).mockResolvedValue({
       id: 'l1',
       label: 'Para Ana',
@@ -79,6 +80,7 @@ describe('ShareLinks', () => {
       revokedAt: null,
       lastUsedAt: null,
       active: true,
+      allowCheck: false,
       token: TOKEN,
       url: `/manuales/p/${TOKEN}`,
     });
@@ -89,7 +91,7 @@ describe('ShareLinks', () => {
     await userEvent.type(screen.getByLabelText('Nombre del enlace'), 'Para Ana');
     await userEvent.click(screen.getByRole('button', { name: 'Crear enlace' }));
 
-    expect(api.createShareLink).toHaveBeenCalledWith('m1', 'Para Ana');
+    expect(api.createShareLink).toHaveBeenCalledWith('m1', 'Para Ana', false);
     const created = await screen.findByTestId('created-link');
     expect(created.querySelector('input')!.value).toBe(`${window.location.origin}/manuales/p/${TOKEN}`);
     expect(await screen.findByText('Para Ana')).toBeInTheDocument();
@@ -101,7 +103,7 @@ describe('ShareLinks', () => {
 
   it('does not revoke when the confirmation is cancelled', async () => {
     vi.mocked(api.listShareLinks).mockResolvedValue([
-      { id: 'l2', label: '', createdAt: '2026-11-01T10:00:00Z', revokedAt: null, lastUsedAt: null, active: true },
+      { id: 'l2', label: '', createdAt: '2026-11-01T10:00:00Z', revokedAt: null, lastUsedAt: null, active: true, allowCheck: false },
     ]);
     vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<ShareLinks manualId="m1" onClose={() => undefined} />);
