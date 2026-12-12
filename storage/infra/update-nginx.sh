@@ -7,14 +7,14 @@ BACKUP="$NGINX_CONF.bak.$(date +%Y%m%d_%H%M%S)"
 echo "=== Actualizando Nginx para añadir /storage ==="
 
 # Backup de seguridad
-ssh -p 2269 87.216.88.165 "cp $NGINX_CONF $BACKUP"
+ssh -p 2269 manuhd.duckdns.org "cp $NGINX_CONF $BACKUP"
 echo "Backup creado en $BACKUP"
 
 # Añadir los location blocks de storage ANTES del location / del bloque elbunkerdelingeniero
 # Usamos un marcador único para no duplicar si se ejecuta dos veces
-ssh -p 2269 87.216.88.165 "grep -q 'storage-backend' $NGINX_CONF && echo 'Ya configurado, saliendo.' && exit 0 || true"
+ssh -p 2269 manuhd.duckdns.org "grep -q 'storage-backend' $NGINX_CONF && echo 'Ya configurado, saliendo.' && exit 0 || true"
 
-ssh -p 2269 87.216.88.165 "sed -i '/location \/uploads\/ {/i\\
+ssh -p 2269 manuhd.duckdns.org "sed -i '/location \/uploads\/ {/i\\
     # Storage NAS\\
     location /storage/api/ {\\
         set \$svc_storage http://storage-backend:3001;\\
@@ -39,5 +39,5 @@ ssh -p 2269 87.216.88.165 "sed -i '/location \/uploads\/ {/i\\
 ' $NGINX_CONF"
 
 # Recargar Nginx
-ssh -p 2269 87.216.88.165 "docker exec atg-app-nginx-1 nginx -t && docker exec atg-app-nginx-1 nginx -s reload"
+ssh -p 2269 manuhd.duckdns.org "docker exec atg-app-nginx-1 nginx -t && docker exec atg-app-nginx-1 nginx -s reload"
 echo "=== Nginx actualizado y recargado ==="

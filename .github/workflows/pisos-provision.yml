@@ -73,7 +73,7 @@ jobs:
       - name: Copiar compose e init.sql al VPS
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: 87.216.88.165
+          host: manuhd.duckdns.org
           port: 2269
           username: manu
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -87,7 +87,7 @@ jobs:
           TELEGRAM_BOT_TOKEN:     ${{ secrets.PISOS_TELEGRAM_BOT_TOKEN }}
           TELEGRAM_OWNER_CHAT_ID: ${{ secrets.PISOS_TELEGRAM_OWNER_CHAT_ID }}
         with:
-          host: 87.216.88.165
+          host: manuhd.duckdns.org
           port: 2269
           username: manu
           key: ${{ secrets.VPS_SSH_KEY }}

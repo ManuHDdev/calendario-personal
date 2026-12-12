@@ -80,7 +80,7 @@ jobs:
       - name: Copiar docker-compose al VPS
         uses: appleboy/scp-action@v0.1.7
         with:
-          host: 87.216.88.165
+          host: manuhd.duckdns.org
           port: 2269
           username: manu
           key: ${{ secrets.VPS_SSH_KEY }}
@@ -91,7 +91,7 @@ jobs:
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.3
         with:
-          host: 87.216.88.165
+          host: manuhd.duckdns.org
           port: 2269
           username: manu
           key: ${{ secrets.VPS_SSH_KEY }}
