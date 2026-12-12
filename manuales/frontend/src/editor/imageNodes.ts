@@ -38,3 +38,23 @@ export function replaceImageId(editor: Editor, oldId: string, newId: string, hin
     })
     .run();
 }
+
+/**
+ * Points every image node whose imageId is a key of `map` at the mapped id (images the server copied into
+ * this manual on save). Same picture, so width/height are kept. One transaction, kept out of the undo
+ * history: undoing must not bring back the other manual's ids. Returns false when nothing matched.
+ */
+export function applyImageIdMap(editor: Editor, map: Record<string, string>): boolean {
+  const { state } = editor;
+  const tr = state.tr;
+  state.doc.descendants((node, pos) => {
+    const id = node.attrs.imageId as unknown;
+    if (node.type.name === 'image' && typeof id === 'string' && Object.prototype.hasOwnProperty.call(map, id)) {
+      tr.setNodeMarkup(pos, undefined, { ...node.attrs, imageId: map[id] });
+    }
+  });
+  if (!tr.docChanged) return false;
+  tr.setMeta('addToHistory', false);
+  editor.view.dispatch(tr);
+  return true;
+}
