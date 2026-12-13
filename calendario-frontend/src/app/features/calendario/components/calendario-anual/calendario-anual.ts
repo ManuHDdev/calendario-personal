@@ -2,9 +2,11 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
+import { MatDialog } from '@angular/material/dialog';
 import { EventoService } from '../../../eventos/services/evento';
 import { EventoResumen } from '../../models/evento-resumen.model';
 import { EventoTooltip } from '../evento-tooltip/evento-tooltip';
+import { abrirDiaDetalle } from '../dia-detalle/dia-detalle';
 
 interface DiaCelda {
   dia: number | null;
@@ -28,6 +30,7 @@ interface MesData {
 export class CalendarioAnual implements OnInit {
   private readonly eventoService = inject(EventoService);
   private readonly router = inject(Router);
+  private readonly dialog = inject(MatDialog);
 
   anio = signal(new Date().getFullYear());
   cargando = signal(false);
@@ -177,11 +180,16 @@ export class CalendarioAnual implements OnInit {
     // Comportamiento normal
     const eventos = this.getEventosDia(fecha);
     if (eventos.length === 0) return;
-    if (eventos.length === 1 && !this.esMobile()) {
+    if (this.esMobile()) {
+      // Móvil: panel del día (bottom sheet) en lugar del tooltip anclado
+      this.abrirDia(fecha);
+      return;
+    }
+    if (eventos.length === 1) {
       this.router.navigate(['/eventos', eventos[0].id]);
       return;
     }
-    // Varios eventos (o un único evento en mobile): abrir panel pinned
+    // Varios eventos en escritorio: abrir tooltip pinned
     const target = event?.currentTarget as HTMLElement | undefined;
     if (target) {
       this.posicionarTooltip(target);
@@ -189,6 +197,17 @@ export class CalendarioAnual implements OnInit {
     this.tooltipFecha = fecha;
     this.tooltipEventos = eventos;
     this.tooltipPinned = true;
+  }
+
+  /** Abre el panel del día completo. No se abre mientras se selecciona un rango. */
+  abrirDia(fecha: Date): void {
+    if (this.modoCreacion()) return;
+    this.cerrarTooltipForzado();
+    abrirDiaDetalle(this.dialog, fecha, this.getEventosDia(fecha));
+  }
+
+  abrirDiaDelTooltip(): void {
+    if (this.tooltipFecha) this.abrirDia(this.tooltipFecha);
   }
 
   private esMobile(): boolean {

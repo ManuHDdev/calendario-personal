@@ -93,3 +93,37 @@ html,
 body {
   height: 100%;
 }
+
+// ─── Panel de detalle de día (MatDialog) ────────────────────────────────────
+// Diálogo centrado en escritorio; bottom sheet en móvil (<= 600px).
+.dia-detalle-panel {
+  .mat-mdc-dialog-container {
+    --mat-dialog-container-color: var(--color-surface);
+    --mat-dialog-container-shape: var(--radius-lg);
+    --mat-dialog-container-elevation-shadow: var(--shadow-lg);
+  }
+
+  .mat-mdc-dialog-surface {
+    transform: scale(0.96);
+  }
+
+  .mdc-dialog--open .mat-mdc-dialog-surface,
+  .mdc-dialog--closing .mat-mdc-dialog-surface {
+    transform: none;
+  }
+
+  @media (max-width: 600px) {
+    .mat-mdc-dialog-container {
+      --mat-dialog-container-shape: var(--radius-lg) var(--radius-lg) 0 0;
+    }
+
+    .mat-mdc-dialog-surface {
+      transform: translateY(100%);
+    }
+
+    .mdc-dialog--open .mat-mdc-dialog-surface,
+    .mdc-dialog--closing .mat-mdc-dialog-surface {
+      transform: none;
+    }
+  }
+}

@@ -1,10 +1,12 @@
-import { Component, inject, OnInit, signal, computed } from '@angular/core';
+import { Component, inject, OnDestroy, OnInit, signal, computed } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, ActivatedRoute, RouterLink } from '@angular/router';
+import { MatDialog } from '@angular/material/dialog';
 import { debounceTime, distinctUntilChanged, Subject, switchMap } from 'rxjs';
 import { EventoService } from '../../../eventos/services/evento';
 import { EventoResumen } from '../../models/evento-resumen.model';
+import { abrirDiaDetalle } from '../dia-detalle/dia-detalle';
 
 interface DiaCelda {
   dia: number | null;
@@ -16,6 +18,9 @@ const COLORES = [
   '#ff2d55', '#5856d6', '#30b0c7', '#32ade6', '#64d2ff', '#1c1c1e', '#8e8e93'
 ];
 
+const MAX_PILLS_ESCRITORIO = 3;
+const MAX_PILLS_MOVIL = 2;
+
 @Component({
   selector: 'app-calendario-mensual',
   standalone: true,
@@ -23,15 +28,22 @@ const COLORES = [
   templateUrl: './calendario-mensual.html',
   styleUrl: './calendario-mensual.scss'
 })
-export class CalendarioMensual implements OnInit {
+export class CalendarioMensual implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly eventoService = inject(EventoService);
+  private readonly dialog = inject(MatDialog);
 
   anio = signal(new Date().getFullYear());
   mes = signal(new Date().getMonth() + 1); // 1-based
   cargando = signal(false);
   eventosPorDia = signal(new Map<string, EventoResumen[]>());
+
+  // Viewport móvil (<= 600px): menos pills por celda y tap abre el panel del día
+  private readonly mediaMovil = window.matchMedia('(max-width: 600px)');
+  movil = signal(this.mediaMovil.matches);
+  maxPills = computed(() => this.movil() ? MAX_PILLS_MOVIL : MAX_PILLS_ESCRITORIO);
+  private readonly onMediaChange = (e: MediaQueryListEvent) => this.movil.set(e.matches);
 
   // Filtros
   busqueda = '';
@@ -60,6 +72,7 @@ export class CalendarioMensual implements OnInit {
   });
 
   ngOnInit(): void {
+    this.mediaMovil.addEventListener('change', this.onMediaChange);
     const params = this.route.snapshot.paramMap;
     const anio = Number(params.get('anio'));
     const mes = Number(params.get('mes'));
@@ -88,6 +101,10 @@ export class CalendarioMensual implements OnInit {
       },
       error: () => this.cargando.set(false)
     });
+  }
+
+  ngOnDestroy(): void {
+    this.mediaMovil.removeEventListener('change', this.onMediaChange);
   }
 
   onBusquedaChange(): void {
@@ -175,6 +192,42 @@ export class CalendarioMensual implements OnInit {
 
   verDetalle(id: number): void {
     this.router.navigate(['/eventos', id]);
+  }
+
+  /** Eventos que caben en la celda según el viewport. */
+  getEventosVisibles(fecha: Date): EventoResumen[] {
+    return this.getEventosDia(fecha).slice(0, this.maxPills());
+  }
+
+  /** Cuántos eventos quedan fuera de la celda (para el botón "+N más"). */
+  getEventosOcultos(fecha: Date): number {
+    return Math.max(0, this.getEventosDia(fecha).length - this.maxPills());
+  }
+
+  abrirDia(fecha: Date, event?: Event): void {
+    event?.stopPropagation();
+    abrirDiaDetalle(this.dialog, fecha, this.getEventosDia(fecha));
+  }
+
+  /** En móvil el tap en la celda abre el panel del día. */
+  onCeldaClick(fecha: Date): void {
+    if (this.movil()) this.abrirDia(fecha);
+  }
+
+  /** Escritorio: navega al detalle del evento. Móvil: abre el panel del día. */
+  onPillClick(ev: EventoResumen, fecha: Date, event: Event): void {
+    event.stopPropagation();
+    if (this.movil()) {
+      this.abrirDia(fecha);
+    } else {
+      this.verDetalle(ev.id);
+    }
+  }
+
+  etiquetaDia(fecha: Date): string {
+    const n = this.getEventosDia(fecha).length;
+    const dia = `${fecha.getDate()} de ${this.NOMBRES_MESES[fecha.getMonth()].toLowerCase()}`;
+    return n === 0 ? `Ver día ${dia}` : `Ver ${n === 1 ? '1 evento' : n + ' eventos'} del ${dia}`;
   }
 
   nuevoEvento(): void {
