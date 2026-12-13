@@ -229,7 +229,7 @@
 /* ── Grid ────────────────────────────────────────────────────────────────── */
 .grid-mes {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -260,6 +260,8 @@
   border-right: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
   position: relative;
+  min-width: 0;
+  overflow: hidden;
 
   &:nth-child(7n) { border-right: none; }
 
@@ -313,6 +315,8 @@
   color: var(--color-text-primary);
   transition: filter var(--transition);
   line-height: 1.4;
+  min-width: 0;
+  max-width: 100%;
 
   &:hover { filter: brightness(0.92); }
 }
