@@ -16,6 +16,7 @@ export class EventoTooltip {
   @Output() verDetalle = new EventEmitter<number>();
   @Output() editar = new EventEmitter<number>();
   @Output() eliminar = new EventEmitter<number>();
+  @Output() verDia = new EventEmitter<void>();
 
   private dentro = false;
 
@@ -48,6 +49,11 @@ export class EventoTooltip {
   onEditar(id: number, event: MouseEvent): void {
     event.stopPropagation();
     this.editar.emit(id);
+  }
+
+  onVerDia(event: MouseEvent): void {
+    event.stopPropagation();
+    this.verDia.emit();
   }
 
   onEliminar(id: number, event: MouseEvent): void {

@@ -20,4 +20,12 @@ describe('EventoTooltip', () => {
   it('should create', () => {
     expect(component).toBeTruthy();
   });
+
+  it('"Ver día completo" emite verDia', () => {
+    const emitido = jasmine.createSpy('verDia');
+    component.verDia.subscribe(emitido);
+    const boton = fixture.nativeElement.querySelector('.tooltip-ver-dia') as HTMLButtonElement;
+    boton.click();
+    expect(emitido).toHaveBeenCalledTimes(1);
+  });
 });

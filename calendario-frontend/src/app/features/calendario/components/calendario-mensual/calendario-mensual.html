@@ -64,21 +64,34 @@
         class="celda"
         [class.celda--vacia]="celda.dia === null"
         [class.celda--hoy]="celda.fecha !== null && esHoy(celda.fecha)"
+        (click)="celda.fecha && onCeldaClick(celda.fecha)"
       >
         @if (celda.dia !== null) {
-          <span class="celda__numero">{{ celda.dia }}</span>
+          <button
+            class="celda__numero"
+            type="button"
+            (click)="abrirDia(celda.fecha!, $event)"
+            [attr.aria-label]="etiquetaDia(celda.fecha!)"
+          >{{ celda.dia }}</button>
 
           <div class="celda__eventos">
-            @for (ev of getEventosDia(celda.fecha!); track ev.id) {
+            @for (ev of getEventosVisibles(celda.fecha!); track ev.id) {
               <div
                 class="evento-pill"
                 [style.background]="ev.color + '22'"
                 [style.border-left]="'3px solid ' + ev.color"
-                (click)="verDetalle(ev.id)"
+                (click)="onPillClick(ev, celda.fecha!, $event)"
                 [title]="ev.titulo"
               >
                 {{ ev.titulo }}
               </div>
+            }
+            @if (getEventosOcultos(celda.fecha!) > 0) {
+              <button
+                class="celda__mas"
+                type="button"
+                (click)="abrirDia(celda.fecha!, $event)"
+              >+{{ getEventosOcultos(celda.fecha!) }} más</button>
             }
           </div>
         }

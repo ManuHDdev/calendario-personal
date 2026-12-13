@@ -1,0 +1,42 @@
+<div class="dia__asa" aria-hidden="true"></div>
+
+<header class="dia__cabecera">
+  <div class="dia__titulos">
+    <h2 id="dia-detalle-titulo" class="dia__fecha">{{ tituloFecha }}</h2>
+    <p class="dia__cuenta">{{ textoCantidad }}</p>
+  </div>
+  <button class="dia__cerrar" type="button" (click)="cerrar()" aria-label="Cerrar">×</button>
+</header>
+
+<div class="dia__cuerpo">
+  @if (eventos.length === 0) {
+    <p class="dia__vacio">No hay eventos este día</p>
+  } @else {
+    <ul class="dia__lista">
+      @for (ev of eventos; track ev.id) {
+        <li class="fila">
+          <button class="fila__abrir" type="button" (click)="abrir(ev.id)">
+            <span class="fila__barra" [style.background]="ev.color"></span>
+            <span class="fila__texto">
+              <span class="fila__titulo">{{ ev.titulo }}</span>
+              @if (rangoTexto(ev); as rango) {
+                <span class="fila__rango">{{ rango }}</span>
+              }
+            </span>
+          </button>
+          <button
+            class="fila__editar"
+            type="button"
+            (click)="editar(ev.id)"
+            [attr.aria-label]="'Editar ' + ev.titulo"
+            title="Editar"
+          >✎</button>
+        </li>
+      }
+    </ul>
+  }
+</div>
+
+<footer class="dia__pie">
+  <button class="dia__nuevo" type="button" (click)="nuevoEvento()">+ Nuevo evento</button>
+</footer>

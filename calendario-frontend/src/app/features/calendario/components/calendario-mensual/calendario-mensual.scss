@@ -229,7 +229,7 @@
 /* ── Grid ────────────────────────────────────────────────────────────────── */
 .grid-mes {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -260,6 +260,8 @@
   border-right: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
   position: relative;
+  min-width: 0;
+  overflow: hidden;
 
   &:nth-child(7n) { border-right: none; }
 
@@ -274,11 +276,15 @@
     .celda__numero {
       background: var(--color-accent);
       color: white;
+
+      &:hover { background: var(--color-accent-hover); }
     }
   }
 }
 
 .celda__numero {
+  all: unset;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -289,12 +295,37 @@
   font-weight: 500;
   color: var(--color-text-primary);
   margin-bottom: 4px;
+  transition: background var(--transition);
+
+  &:hover { background: var(--color-bg); }
+  &:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
 }
 
 .celda__eventos {
   display: flex;
   flex-direction: column;
   gap: 3px;
+  min-width: 0;
+}
+
+.celda__mas {
+  all: unset;
+  cursor: pointer;
+  align-self: flex-start;
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  transition: color var(--transition), background var(--transition);
+
+  &:hover { color: var(--color-accent); background: var(--color-accent-tint); }
+  &:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+  @media (max-width: 600px) {
+    font-size: 0.625rem;
+    padding: 0 3px;
+  }
 }
 
 .evento-pill {
@@ -313,6 +344,8 @@
   color: var(--color-text-primary);
   transition: filter var(--transition);
   line-height: 1.4;
+  min-width: 0;
+  max-width: 100%;
 
   &:hover { filter: brightness(0.92); }
 }
