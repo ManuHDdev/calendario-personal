@@ -1,6 +1,21 @@
-<div class="dia__asa" aria-hidden="true"></div>
+<button
+  class="dia__asa"
+  type="button"
+  aria-label="Cerrar panel (desliza hacia abajo)"
+  (pointerdown)="iniciarArrastre($event)"
+  (pointermove)="moverArrastre($event)"
+  (pointerup)="soltarArrastre($event)"
+  (pointercancel)="cancelarArrastre($event)"
+  (click)="alPulsarAsa()"
+></button>
 
-<header class="dia__cabecera">
+<header
+  class="dia__cabecera"
+  (pointerdown)="iniciarArrastre($event)"
+  (pointermove)="moverArrastre($event)"
+  (pointerup)="soltarArrastre($event)"
+  (pointercancel)="cancelarArrastre($event)"
+>
   <div class="dia__titulos">
     <h2 id="dia-detalle-titulo" class="dia__fecha">{{ tituloFecha }}</h2>
     <p class="dia__cuenta">{{ textoCantidad }}</p>
