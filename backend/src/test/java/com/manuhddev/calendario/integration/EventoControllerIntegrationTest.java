@@ -19,7 +19,9 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -98,6 +100,27 @@ class EventoControllerIntegrationTest {
         mockMvc.perform(get("/api/eventos").param("anio", "2025"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
+    }
+
+    @Test
+    @WithMockUser(roles = "admin")
+    void getEventosByAnio_includesTimesDescriptionPreviewAndChecklistProgress() throws Exception {
+        EventoRequestDTO dto = EventoRequestDTO.builder()
+                .titulo("Con detalle").fechaInicio(LocalDate.of(2025, 6, 1)).color("#0071e3")
+                .horaInicio(LocalTime.of(9, 30)).horaFin(LocalTime.of(11, 0))
+                .descripcion("Notas\n- [ ] uno\n- [x] dos").build();
+        mockMvc.perform(post("/api/eventos")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(dto)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(get("/api/eventos").param("anio", "2025"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].horaInicio").value(startsWith("09:30")))
+                .andExpect(jsonPath("$[0].horaFin").value(startsWith("11:00")))
+                .andExpect(jsonPath("$[0].descripcionResumen").value("Notas"))
+                .andExpect(jsonPath("$[0].checklistTotal").value(2))
+                .andExpect(jsonPath("$[0].checklistCompletados").value(1));
     }
 
     @Test
