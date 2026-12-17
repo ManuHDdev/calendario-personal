@@ -125,5 +125,30 @@ body {
     .mdc-dialog--closing .mat-mdc-dialog-surface {
       transform: none;
     }
+
+    // Bajo la hoja se añade un tramo del color de la superficie: al arrastrar hacia
+    // arriba (elástico) no asoma un hueco entre la hoja y el borde de la pantalla.
+    .mat-mdc-dialog-container {
+      --mat-dialog-container-elevation-shadow: var(--shadow-lg), 0 24px 0 0 var(--color-surface);
+    }
+  }
+
+  // Salida (clase añadida por DiaDetalle.cerrar()): en móvil la hoja baja y en
+  // escritorio el diálogo se funde. Declarado al final para ganar a las reglas de
+  // apertura; el !important vence al transform en línea que deja el arrastre.
+  &.dia-detalle-saliendo {
+    .mat-mdc-dialog-surface {
+      transform: scale(0.96) !important;
+      opacity: 0;
+      transition: transform 250ms cubic-bezier(0.25, 0.46, 0.45, 0.94),
+                  opacity 250ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    }
+
+    @media (max-width: 600px) {
+      .mat-mdc-dialog-surface {
+        transform: translateY(100%) !important;
+        opacity: 1;
+      }
+    }
   }
 }

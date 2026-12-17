@@ -7,14 +7,33 @@
   color: var(--color-text-primary);
 }
 
+// Asa de la hoja (solo móvil): zona de agarre de 24px con la barrita visible de 4px.
 .dia__asa {
+  all: unset;
   display: none;
   flex-shrink: 0;
-  width: 36px;
-  height: 4px;
-  margin: 8px auto 0;
-  border-radius: 2px;
-  background: var(--color-border);
+  box-sizing: border-box;
+  width: 100%;
+  height: 24px;
+  padding-top: 8px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+
+  &::before {
+    content: '';
+    display: block;
+    width: 36px;
+    height: 4px;
+    margin: 0 auto;
+    border-radius: 2px;
+    background: var(--color-border);
+    transition: background var(--transition);
+  }
+
+  &:hover::before { background: var(--color-text-secondary); }
+  &:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 
   @media (max-width: 600px) { display: block; }
 }
@@ -26,6 +45,14 @@
   gap: 12px;
   flex-shrink: 0;
   padding: 20px 20px 12px 24px;
+
+  // En la hoja, la cabecera también sirve para arrastrar (la lista conserva su scroll).
+  @media (max-width: 600px) {
+    padding-top: 8px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
 }
 
 .dia__titulos { min-width: 0; }
@@ -67,6 +94,7 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0 12px 8px;
 }
 
