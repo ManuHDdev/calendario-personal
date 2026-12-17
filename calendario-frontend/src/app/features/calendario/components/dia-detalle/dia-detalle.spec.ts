@@ -108,6 +108,67 @@ describe('DiaDetalle', () => {
     });
   });
 
+  describe('detalle de cada evento', () => {
+    const conDetalle: EventoResumen[] = [
+      {
+        id: 10, titulo: 'Completo', fechaInicio: '2026-03-15', fechaFin: null, color: '#ff0000',
+        horaInicio: '09:30:00', horaFin: '11:00:00',
+        descripcionResumen: 'Preparar la reunión', checklistTotal: 5, checklistCompletados: 2
+      },
+      {
+        id: 11, titulo: 'Solo inicio', fechaInicio: '2026-03-15', fechaFin: null, color: '#00ff00',
+        horaInicio: '18:00', horaFin: null
+      },
+      {
+        id: 12, titulo: 'Sin extras', fechaInicio: '2026-03-15', fechaFin: null, color: '#0000ff',
+        horaInicio: null, horaFin: null, descripcionResumen: null, checklistTotal: 0, checklistCompletados: 0
+      }
+    ];
+
+    beforeEach(async () => {
+      await crear({ fecha: new Date(2026, 2, 15), eventos: conDetalle });
+    });
+
+    const fila = (titulo: string): HTMLElement =>
+      Array.from(el().querySelectorAll<HTMLElement>('.fila'))
+        .find(f => f.querySelector('.fila__titulo')!.textContent!.trim() === titulo)!;
+
+    it('muestra el rango horario sin segundos', () => {
+      expect(fila('Completo').querySelector('.fila__hora')!.textContent!.trim()).toBe('09:30 – 11:00');
+    });
+
+    it('muestra solo la hora de inicio si no hay hora de fin', () => {
+      expect(fila('Solo inicio').querySelector('.fila__hora')!.textContent!.trim()).toBe('18:00');
+    });
+
+    it('muestra la vista previa de la descripción', () => {
+      expect(fila('Completo').querySelector('.fila__descripcion')!.textContent!.trim())
+        .toBe('Preparar la reunión');
+    });
+
+    it('muestra el progreso del checklist como cuenta y barra', () => {
+      const f = fila('Completo');
+      expect(f.querySelector('.fila__checklist-cuenta')!.textContent!.trim()).toBe('2/5');
+      const barra = f.querySelector('.fila__progreso')!;
+      expect(barra.getAttribute('role')).toBe('progressbar');
+      expect(barra.getAttribute('aria-valuenow')).toBe('2');
+      expect(barra.getAttribute('aria-valuemax')).toBe('5');
+      expect((f.querySelector('.fila__progreso-relleno') as HTMLElement).style.width).toBe('40%');
+    });
+
+    it('no pinta hora, descripción ni checklist cuando el evento no los tiene', () => {
+      const f = fila('Sin extras');
+      expect(f.querySelector('.fila__hora')).toBeNull();
+      expect(f.querySelector('.fila__descripcion')).toBeNull();
+      expect(f.querySelector('.fila__checklist')).toBeNull();
+    });
+
+    it('tolera respuestas sin los campos nuevos', () => {
+      expect(fila('Solo inicio').querySelector('.fila__descripcion')).toBeNull();
+      expect(fila('Solo inicio').querySelector('.fila__checklist')).toBeNull();
+    });
+  });
+
   describe('sin eventos', () => {
     beforeEach(async () => {
       await crear({ fecha: new Date(2026, 0, 5), eventos: [] });

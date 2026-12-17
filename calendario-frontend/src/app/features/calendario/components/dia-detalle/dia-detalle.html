@@ -37,6 +37,27 @@
               @if (rangoTexto(ev); as rango) {
                 <span class="fila__rango">{{ rango }}</span>
               }
+              @if (horaTexto(ev); as hora) {
+                <span class="fila__hora">{{ hora }}</span>
+              }
+              @if (ev.descripcionResumen) {
+                <span class="fila__descripcion">{{ ev.descripcionResumen }}</span>
+              }
+              @if (ev.checklistTotal) {
+                <span class="fila__checklist">
+                  <span
+                    class="fila__progreso"
+                    role="progressbar"
+                    aria-label="Tareas completadas"
+                    aria-valuemin="0"
+                    [attr.aria-valuemax]="ev.checklistTotal"
+                    [attr.aria-valuenow]="ev.checklistCompletados ?? 0"
+                  >
+                    <span class="fila__progreso-relleno" [style.width.%]="checklistPorcentaje(ev)"></span>
+                  </span>
+                  <span class="fila__checklist-cuenta">{{ ev.checklistCompletados ?? 0 }}/{{ ev.checklistTotal }}</span>
+                </span>
+              }
             </span>
           </button>
           <button
