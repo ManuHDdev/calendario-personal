@@ -114,3 +114,80 @@ describe('CalendarioAnual', () => {
     });
   });
 });
+
+describe('CalendarioAnual - columnas de la rejilla de días', () => {
+  const anio = new Date().getFullYear();
+  const DIA_CARGADO = 12;
+
+  const crearConEventos = async (cantidad: number, anchoPx: number) => {
+    const eventos: EventoResumen[] = Array.from({ length: cantidad }, (_, i) => ({
+      id: i + 1,
+      titulo: `Evento ${i + 1} con un título bastante largo`,
+      fechaInicio: `${anio}-03-${DIA_CARGADO}`,
+      fechaFin: null,
+      color: '#ff0000'
+    }));
+    const servicio = jasmine.createSpyObj<EventoService>('EventoService', ['getEventosByAnio']);
+    servicio.getEventosByAnio.and.returnValue(of(eventos));
+
+    await TestBed.configureTestingModule({
+      imports: [CalendarioAnual],
+      providers: [
+        provideRouter([]),
+        { provide: MatDialog, useValue: jasmine.createSpyObj('MatDialog', ['open']) },
+        { provide: EventoService, useValue: servicio }
+      ]
+    }).compileComponents();
+
+    const fixture = TestBed.createComponent(CalendarioAnual);
+    const host = fixture.nativeElement as HTMLElement;
+    // Ancho de móvil estrecho y una sola tarjeta por fila, independiente del viewport del runner.
+    host.style.display = 'block';
+    host.style.width = `${anchoPx}px`;
+    document.body.appendChild(host);
+    fixture.detectChanges();
+    (host.querySelector('.grid-meses') as HTMLElement).style.gridTemplateColumns = '1fr';
+    return { fixture, host };
+  };
+
+  const anchosDeFila = (host: HTMLElement): number[][] => {
+    const marzo = host.querySelectorAll('.tarjeta-mes')[2];
+    const celdas = Array.from(marzo.querySelectorAll('.celda-dia')) as HTMLElement[];
+    const filas: number[][] = [];
+    celdas.forEach((c, i) => {
+      if (i % 7 === 0) filas.push([]);
+      filas[filas.length - 1].push(c.getBoundingClientRect().width);
+    });
+    return filas;
+  };
+
+  [320, 425].forEach(ancho => {
+    it(`las 7 columnas miden lo mismo con un día muy cargado (${ancho}px)`, async () => {
+      const { fixture, host } = await crearConEventos(8, ancho);
+
+      expect(host.querySelectorAll('.tarjeta-mes')[2].querySelectorAll('.barra-evento').length)
+        .toBe(3);
+      expect(host.querySelector('.mas-eventos')?.textContent?.trim()).toBe('+5');
+
+      const filas = anchosDeFila(host);
+      const todos = filas.flat();
+      const referencia = todos[0];
+      expect(referencia).toBeGreaterThan(20);
+      todos.forEach(w => expect(Math.abs(w - referencia)).toBeLessThan(0.5));
+
+      fixture.destroy();
+      host.remove();
+    });
+  });
+
+  it('las barras y el "+N" caben dentro de la celda del día cargado', async () => {
+    const { fixture, host } = await crearConEventos(12, 320);
+    const celda = host.querySelector('.barras-evento')!.closest('.celda-dia') as HTMLElement;
+    const barras = host.querySelector('.barras-evento') as HTMLElement;
+    expect(barras.scrollWidth).toBeLessThanOrEqual(Math.ceil(barras.clientWidth));
+    expect(barras.getBoundingClientRect().width).toBeLessThanOrEqual(celda.getBoundingClientRect().width + 0.5);
+
+    fixture.destroy();
+    host.remove();
+  });
+});
