@@ -121,7 +121,7 @@ export class DiaDetalle implements OnDestroy {
 
   readonly fecha = this.data.fecha;
 
-  /** Ordenados por fecha de inicio y, a igualdad, por título (el resumen no trae horas). */
+  /** Ordenados por fecha de inicio y, a igualdad, por título (sin tener en cuenta las horas). */
   readonly eventos: EventoResumen[] = [...this.data.eventos].sort(
     (a, b) => a.fechaInicio.localeCompare(b.fechaInicio) || a.titulo.localeCompare(b.titulo, 'es')
   );
@@ -138,6 +138,19 @@ export class DiaDetalle implements OnDestroy {
   rangoTexto(ev: EventoResumen): string | null {
     if (!ev.fechaFin || ev.fechaFin === ev.fechaInicio) return null;
     return `${this.formatearCorta(ev.fechaInicio)} – ${this.formatearCorta(ev.fechaFin)}`;
+  }
+
+  /** "09:30 – 11:00", "09:30" si no hay hora de fin; null si el evento no tiene hora. */
+  horaTexto(ev: EventoResumen): string | null {
+    if (!ev.horaInicio) return null;
+    const inicio = this.formatearHora(ev.horaInicio);
+    return ev.horaFin ? `${inicio} – ${this.formatearHora(ev.horaFin)}` : inicio;
+  }
+
+  /** Porcentaje (0-100) de tareas completadas; 0 si no hay checklist. */
+  checklistPorcentaje(ev: EventoResumen): number {
+    const total = ev.checklistTotal ?? 0;
+    return total > 0 ? Math.round(((ev.checklistCompletados ?? 0) / total) * 100) : 0;
   }
 
   /** Evita cerrar dos veces (X + fondo, Escape durante la salida, etc.). */
@@ -323,6 +336,11 @@ export class DiaDetalle implements OnDestroy {
       weekday: 'long', day: 'numeric', month: 'long'
     }).format(fecha);
     return texto.charAt(0).toUpperCase() + texto.slice(1);
+  }
+
+  /** "HH:mm:ss" -> "HH:mm". */
+  private formatearHora(hora: string): string {
+    return hora.slice(0, 5);
   }
 
   private formatearCorta(iso: string): string {
