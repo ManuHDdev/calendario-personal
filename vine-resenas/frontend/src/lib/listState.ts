@@ -4,10 +4,22 @@ import type { UiFilter } from '../types';
 export const FILTRO_PARAM = 'filtro';
 export const SEARCH_PARAM = 'q';
 
-const FILTROS: readonly UiFilter[] = ['todos', 'faltan_fotos', 'falta_feedback', 'listos', 'resena_generada', 'en_espera'];
+const FILTROS: readonly UiFilter[] = [
+  'todos',
+  'falta_multimedia',
+  'falta_feedback',
+  'casi_listos',
+  'listos',
+  'resena_generada',
+  'en_espera',
+];
+
+/** Old URL values that keep working (bookmarks): `faltan_fotos` became `falta_multimedia`. */
+const FILTRO_ALIASES: Record<string, UiFilter> = { faltan_fotos: 'falta_multimedia' };
 
 /** Unknown / missing value falls back to Todos. */
 export function parseFiltro(raw: string | null): UiFilter {
+  if (raw !== null && raw in FILTRO_ALIASES) return FILTRO_ALIASES[raw];
   return FILTROS.find((f) => f === raw) ?? 'todos';
 }
 

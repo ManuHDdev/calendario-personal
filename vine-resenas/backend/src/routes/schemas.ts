@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ESTADOS } from '../domain/types';
-import { UI_FILTERS } from '../domain/listFilter';
+import { UI_FILTERS, normalizeFilter } from '../domain/listFilter';
 import { isValidAsin } from '../domain/validation';
 import { DEFAULT_EXPIRY_DAYS, MAX_EXPIRY_DAYS, MAX_GUEST_FEEDBACK_CHARS } from '../services/guestLinkService';
 
@@ -49,9 +49,11 @@ export const resenaSchema = z.object({
 
 export const uiListQuerySchema = z.object({
   q: z.string().max(200).optional(),
-  filter: z.enum(UI_FILTERS).optional(),
+  filter: z.preprocess(normalizeFilter, z.enum(UI_FILTERS)).optional(),
   estado: z.enum(ESTADOS).optional(),
 });
+
+export const uiCountsQuerySchema = z.object({ q: z.string().max(200).optional() });
 
 export const apiListQuerySchema = z.object({
   estado: z.enum(ESTADOS).optional(),

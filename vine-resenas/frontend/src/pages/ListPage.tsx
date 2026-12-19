@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import ProductCard from '../components/ProductCard';
-import { FILTER_CHIPS, buildListQuery, pendientesLabel } from '../lib/filters';
+import { FILTER_CHIPS, EMPTY_BY_FILTER, buildListQuery } from '../lib/filters';
 import { FILTRO_PARAM, SEARCH_PARAM, parseFiltro, takeScroll, withFiltro } from '../lib/listState';
 import { getCounts, getProducts } from '../services/api';
 import type { Counts, ProductSummary, UiFilter } from '../types';
@@ -58,8 +58,15 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
 
   useEffect(() => {
     if (archive) return;
-    getCounts().then(setCounts).catch(() => setCounts(null));
-  }, [archive]);
+    // Same search as the list, so each tab's number equals the cards shown under it.
+    let cancelled = false;
+    getCounts(q)
+      .then((c) => !cancelled && setCounts(c))
+      .catch(() => !cancelled && setCounts(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [archive, q]);
 
   // Coming back from a detail page: put the scroll where it was, once the cards exist.
   useEffect(() => {
@@ -70,7 +77,7 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
   }, [products, location.pathname, location.search]);
 
   const chipLabel = (value: UiFilter, label: string) =>
-    value === 'en_espera' && counts ? `${label} (${counts.en_espera})` : label;
+    counts?.filters ? `${label} (${counts.filters[value]})` : label;
 
   return (
     <div className="page">
@@ -78,7 +85,6 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
       <main className="content">
         {!archive && (
           <div className="summary">
-            <strong>{counts ? pendientesLabel(counts.pendientes) : ' '}</strong>
             <Link to="/publicados" className="link">
               Publicados{counts ? ` (${counts.publicado})` : ''}
             </Link>
@@ -110,7 +116,7 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
         )}
         {error && <p className="error">{error}</p>}
         {products === null && !error && <p className="muted">Cargando…</p>}
-        {products?.length === 0 && <p className="muted">No hay productos.</p>}
+        {products?.length === 0 && <p className="muted">{(!q && EMPTY_BY_FILTER[filter]) || 'No hay productos.'}</p>}
         <div className="cards">
           {products?.map((p) => <ProductCard key={p.asin} product={p} />)}
         </div>

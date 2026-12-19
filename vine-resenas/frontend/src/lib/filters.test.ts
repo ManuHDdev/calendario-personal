@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { badgesFor, buildListQuery, pendientesLabel } from './filters';
+import { FILTER_CHIPS, badgesFor, buildListQuery } from './filters';
 import { canRead, canWrite } from './roles';
 import type { ProductSummary } from '../types';
 
@@ -20,18 +20,25 @@ describe('buildListQuery', () => {
     expect(buildListQuery({ filter: 'todos', q: '  ' })).toBe('');
   });
   it('adds filter and trimmed search', () => {
-    expect(buildListQuery({ filter: 'faltan_fotos', q: ' cable ' })).toBe('?filter=faltan_fotos&q=cable');
+    expect(buildListQuery({ filter: 'falta_multimedia', q: ' cable ' })).toBe('?filter=falta_multimedia&q=cable');
   });
   it('archive uses estado=publicado and ignores the chip filter', () => {
     expect(buildListQuery({ filter: 'listos', q: '', archive: true })).toBe('?estado=publicado');
   });
 });
 
-describe('pendientesLabel', () => {
-  it('pluralises', () => {
-    expect(pendientesLabel(1)).toBe('1 pendiente');
-    expect(pendientesLabel(0)).toBe('0 pendientes');
-    expect(pendientesLabel(7)).toBe('7 pendientes');
+describe('multimedia badge', () => {
+  it('does not warn about missing photos when there is a video', () => {
+    expect(badgesFor({ ...base, has_video: true }).find((x) => x.key === 'photos')?.tone).toBe('neutral');
+  });
+});
+
+describe('FILTER_CHIPS', () => {
+  it('lists the tabs in order, with the multimedia tabs', () => {
+    expect(FILTER_CHIPS.map((c) => c.value)).toEqual([
+      'todos', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera',
+    ]);
+    expect(FILTER_CHIPS.find((c) => c.value === 'falta_multimedia')?.label).toBe('Falta multimedia');
   });
 });
 

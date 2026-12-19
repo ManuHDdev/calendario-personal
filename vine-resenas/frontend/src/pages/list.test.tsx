@@ -51,6 +51,7 @@ beforeEach(() => {
   vi.mocked(api.getProducts).mockResolvedValue([summary()]);
   vi.mocked(api.getCounts).mockResolvedValue({
     pendiente: 1, listo: 0, en_espera: 3, resena_generada: 0, publicado: 0, pendientes: 1, total: 4,
+    filters: { todos: 12, falta_multimedia: 2, falta_feedback: 4, casi_listos: 5, listos: 0, resena_generada: 1, en_espera: 3 },
   });
 });
 
@@ -65,15 +66,52 @@ describe('list tabs live in the URL', () => {
   it('an unknown value falls back to Todos', async () => {
     renderAt('/?filtro=basura');
     await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith(''));
-    expect(screen.getByRole('tab', { name: 'Todos' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /^Todos/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('clicking a tab updates the URL, keeping the search; Todos clears it', async () => {
     renderAt('/?q=cable');
     await userEvent.click(screen.getByRole('tab', { name: 'Listos' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/?q=cable&filtro=listos');
-    await userEvent.click(screen.getByRole('tab', { name: 'Todos' }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Todos/ }));
     expect(screen.getByTestId('where')).toHaveTextContent('/?q=cable');
+  });
+});
+
+describe('tab counts and the multimedia tabs', () => {
+  it('every tab shows its own count and the old "pendientes" summary is gone', async () => {
+    renderAt('/');
+    expect(await screen.findByRole('tab', { name: 'Todos (12)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Falta multimedia (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Falta feedback (4)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Con feedback y multimedia (5)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Listos (0)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Reseña generada (1)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'En espera (3)' })).toBeInTheDocument();
+    expect(screen.queryByText(/\d+ pendientes?/)).not.toBeInTheDocument();
+  });
+
+  it('counts follow the search text', async () => {
+    renderAt('/?q=cable');
+    await waitFor(() => expect(api.getCounts).toHaveBeenCalledWith('cable'));
+  });
+
+  it('the new tab queries the backend with casi_listos', async () => {
+    renderAt('/?filtro=casi_listos');
+    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=casi_listos'));
+    expect(screen.getByRole('tab', { name: /Con feedback y multimedia/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the legacy ?filtro=faltan_fotos bookmark selects Falta multimedia', async () => {
+    renderAt('/?filtro=faltan_fotos');
+    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=falta_multimedia'));
+    expect(screen.getByRole('tab', { name: /Falta multimedia/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('shows a tab-specific empty state', async () => {
+    vi.mocked(api.getProducts).mockResolvedValue([]);
+    renderAt('/?filtro=casi_listos');
+    expect(await screen.findByText(/No hay productos con feedback y multimedia/)).toBeInTheDocument();
   });
 });
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors';
-import { filterProducts } from '../domain/listFilter';
+import { countByFilter, filterProducts } from '../domain/listFilter';
 import { parseAsin, parseStoredFilename } from '../domain/validation';
 import { createGuestLink, linkStatus } from '../services/guestLinkService';
 import { removeMedia } from '../services/mediaService';
@@ -15,7 +15,7 @@ import {
   presentProduct,
   presentSummary,
 } from './presenters';
-import { contentPatchSchema, createGuestLinkSchema, uiListQuerySchema } from './schemas';
+import { contentPatchSchema, createGuestLinkSchema, uiCountsQuerySchema, uiListQuerySchema } from './schemas';
 import { serveMedia } from './serveMedia';
 import { processUploads } from './uploadParts';
 
@@ -29,10 +29,13 @@ export function uiRoutes(deps: AppDeps) {
       return filterProducts(all, query).map((p) => presentSummary(p, UI_BASE));
     });
 
-    app.get('/counts', { onRequest: auth.read }, async () => {
+    // `filters` = per-tab numbers computed with the list's own filter (optionally narrowed by ?q=).
+    app.get('/counts', { onRequest: auth.read }, async (request) => {
+      const { q } = uiCountsQuerySchema.parse(request.query);
       const c = await repo.counts();
       const total = c.pendiente + c.listo + c.en_espera + c.resena_generada + c.publicado;
-      return { ...c, pendientes: c.pendiente, total };
+      const filters = countByFilter(await repo.listAll(), q);
+      return { ...c, pendientes: c.pendiente, total, filters };
     });
 
     app.get('/products/:asin', { onRequest: auth.read }, async (request) => {

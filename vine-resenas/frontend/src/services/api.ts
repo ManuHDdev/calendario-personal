@@ -50,7 +50,8 @@ export function withToken(url: string | null): string {
 }
 
 export const getProducts = (query: string) => request<ProductSummary[]>(`/products${query}`);
-export const getCounts = () => request<Counts>('/counts');
+export const getCounts = (q = '') =>
+  request<Counts>(q.trim() ? `/counts?${new URLSearchParams({ q: q.trim() })}` : '/counts');
 export const getProduct = (asin: string) => request<Product>(`/products/${encodeURIComponent(asin)}`);
 
 export const saveContent = (asin: string, patch: { feedback?: string; estrellas?: number | null }) =>

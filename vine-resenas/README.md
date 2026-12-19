@@ -83,8 +83,8 @@ Read: `admin`, `vine_admin`, `vine_invitado`. Write: `admin`, `vine_admin`.
 export UI=https://elbunkerdelingeniero.duckdns.org/vine-resenas/api/ui
 H="Authorization: Bearer $KEYCLOAK_ACCESS_TOKEN"
 
-curl -fsS -H "$H" "$UI/products?filter=faltan_fotos&q=cable"   # filter: todos|faltan_fotos|falta_feedback|listos|resena_generada|en_espera; estado=publicado shows published
-curl -fsS -H "$H" "$UI/counts"                                  # { pendiente, listo, en_espera, resena_generada, publicado, pendientes, total }
+curl -fsS -H "$H" "$UI/products?filter=faltan_fotos&q=cable"   # filter: todos|falta_multimedia|falta_feedback|casi_listos|listos|resena_generada|en_espera (faltan_fotos = legacy alias); estado=publicado shows published
+curl -fsS -H "$H" "$UI/counts"                                  # { pendiente, listo, en_espera, resena_generada, publicado, pendientes, total, filters:{<tab>:n} }; ?q= narrows filters
 curl -fsS -H "$H" "$UI/products/B0FQBYHJ17"
 curl -fsS -X PUT -H "$H" -H 'Content-Type: application/json' -d '{"feedback":"...","estrellas":4}' "$UI/products/B0FQBYHJ17"
 curl -fsS -X POST -H "$H" -F files=@a.jpg -F files=@b.png -F files=@clip.mp4 "$UI/products/B0FQBYHJ17/media"
@@ -98,6 +98,22 @@ curl -fsS -X POST -H "$H" "$UI/products/B0FQBYHJ17/reanudar"    # out of stand-b
 
 The upload response is `{ uploaded: [...], replaced: [filenames], rejected: [{filename,error,message,status}] }`
 (201 if at least one file was stored, otherwise the status of the first rejection).
+
+### List tabs
+
+Every tab shows its product count (`counts.filters`, computed with the same `filterProducts` as the list, so the number equals the cards shown; the search text narrows both). Published products and `en_espera` never appear outside the Publicados archive / En espera tab. "Multimedia" means photos **or** video.
+
+| Tab (`?filtro=`) | Membership |
+| --- | --- |
+| Todos (`todos`) | every product except `publicado` and `en_espera` |
+| Falta multimedia (`falta_multimedia`, alias `faltan_fotos`) | no media at all (no photo and no video) |
+| Falta feedback (`falta_feedback`) | empty feedback **or** no stars |
+| Con feedback y multimedia (`casi_listos`) | estado `pendiente`, non-empty feedback, at least one media item; stars not required |
+| Listos (`listos`) | estado `listo` |
+| Reseña generada (`resena_generada`) | estado `resena_generada` |
+| En espera (`en_espera`) | estado `en_espera` |
+
+Overlap: `casi_listos` and `falta_multimedia` are disjoint; `casi_listos` and `falta_feedback` overlap only for products with feedback and media but no stars. Everything in a tab except En espera is also in Todos.
 
 ## Guest links (family feedback without an account)
 
