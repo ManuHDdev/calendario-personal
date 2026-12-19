@@ -2,12 +2,23 @@ import type { Estado, ProductSummary, UiFilter } from '../types';
 
 export const FILTER_CHIPS: { value: UiFilter; label: string }[] = [
   { value: 'todos', label: 'Todos' },
-  { value: 'faltan_fotos', label: 'Faltan fotos' },
+  { value: 'falta_multimedia', label: 'Falta multimedia' },
   { value: 'falta_feedback', label: 'Falta feedback' },
+  { value: 'casi_listos', label: 'Con feedback y multimedia' },
   { value: 'listos', label: 'Listos' },
   { value: 'resena_generada', label: 'Reseña generada' },
   { value: 'en_espera', label: 'En espera' },
 ];
+
+/** Empty-state text per tab; Todos / search results fall back to the generic message. */
+export const EMPTY_BY_FILTER: Partial<Record<UiFilter, string>> = {
+  falta_multimedia: 'Todos los productos tienen fotos o vídeo.',
+  falta_feedback: 'No falta feedback ni estrellas en ningún producto.',
+  casi_listos: 'No hay productos con feedback y multimedia pendientes de marcar como listos.',
+  listos: 'No hay productos listos.',
+  resena_generada: 'No hay reseñas generadas.',
+  en_espera: 'No hay productos en espera.',
+};
 
 export const ESTADO_LABEL: Record<Estado, string> = {
   pendiente: 'Pendiente',
@@ -31,10 +42,6 @@ export function buildListQuery(opts: { filter: UiFilter; q: string; archive?: bo
   return s ? `?${s}` : '';
 }
 
-export function pendientesLabel(n: number): string {
-  return n === 1 ? '1 pendiente' : `${n} pendientes`;
-}
-
 export interface Badge {
   key: 'photos' | 'video' | 'feedback' | 'stars' | 'estado';
   label: string;
@@ -47,7 +54,8 @@ export function badgesFor(p: ProductSummary): Badge[] {
     {
       key: 'photos',
       label: p.photo_count === 1 ? '1 foto' : `${p.photo_count} fotos`,
-      tone: p.photo_count > 0 ? 'ok' : 'warn',
+      // Multimedia = photos or video: only warn when there is neither.
+      tone: p.photo_count > 0 ? 'ok' : p.has_video ? 'neutral' : 'warn',
     },
     { key: 'video', label: p.has_video ? 'Vídeo' : 'Sin vídeo', tone: p.has_video ? 'ok' : 'neutral' },
     { key: 'feedback', label: p.has_feedback ? 'Feedback' : 'Sin feedback', tone: p.has_feedback ? 'ok' : 'warn' },

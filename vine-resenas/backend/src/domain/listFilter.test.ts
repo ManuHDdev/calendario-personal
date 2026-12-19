@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { filterProducts } from './listFilter';
+import { countByFilter, filterProducts, normalizeFilter } from './listFilter';
 import type { ProductWithMedia } from './types';
 
 function p(over: Partial<ProductWithMedia> & { asin: string }): ProductWithMedia {
@@ -48,10 +48,49 @@ describe('filterProducts', () => {
     expect(asins(filterProducts(data, { q: 'usb' }))).toEqual(['A']);
     expect(asins(filterProducts(data, { q: 'bbbb' }))).toEqual(['B']);
   });
-  it('filters missing photos / missing feedback / listos / resena_generada', () => {
-    expect(asins(filterProducts(data, { filter: 'faltan_fotos' }))).toEqual(['B']);
+  it('filters missing multimedia / missing feedback / listos / resena_generada', () => {
+    expect(asins(filterProducts(data, { filter: 'falta_multimedia' }))).toEqual(['B']);
     expect(asins(filterProducts(data, { filter: 'falta_feedback' }))).toEqual(['B']);
     expect(asins(filterProducts(data, { filter: 'listos' }))).toEqual(['C']);
     expect(asins(filterProducts(data, { filter: 'resena_generada' }))).toEqual(['D']);
+  });
+
+  const video = { id: 2, asin: 'X', filename: 'v.mp4', type: 'video' as const, size: 1, created_at: '' };
+  const extra = [
+    p({ asin: 'GGGGGGGGGG', titulo: 'Solo video', media: [video], feedback: 'ok' }), // video, feedback, no stars
+    p({ asin: 'HHHHHHHHHH', titulo: 'Sin multimedia', feedback: 'ok', estrellas: 4 }),
+    p({ asin: 'IIIIIIIIII', titulo: 'Sin feedback', media: [photo] }),
+  ];
+  const all = [...data, ...extra];
+
+  it('a video alone counts as multimedia', () => {
+    expect(asins(filterProducts(all, { filter: 'falta_multimedia' }))).toEqual(['B', 'H']);
+  });
+  it('casi_listos: pendiente with feedback and any media, stars not required', () => {
+    expect(asins(filterProducts(all, { filter: 'casi_listos' }))).toEqual(['A', 'G']);
+    // excluded: listo / resena_generada / en_espera / publicado even when complete
+    expect(asins(filterProducts(all, { filter: 'casi_listos' }))).not.toContain('C');
+    expect(asins(filterProducts(all, { filter: 'casi_listos' }))).not.toContain('F');
+  });
+  it('overlap: casi_listos with falta_feedback only when stars are missing; never with falta_multimedia', () => {
+    const cl = asins(filterProducts(all, { filter: 'casi_listos' }));
+    const ff = asins(filterProducts(all, { filter: 'falta_feedback' }));
+    const fm = asins(filterProducts(all, { filter: 'falta_multimedia' }));
+    expect(cl.filter((a) => ff.includes(a))).toEqual(['G']);
+    expect(cl.filter((a) => fm.includes(a))).toEqual([]);
+  });
+  it('countByFilter equals the length of every tab, with and without search', () => {
+    for (const q of [undefined, 'o']) {
+      const counts = countByFilter(all, q);
+      for (const [filter, n] of Object.entries(counts)) {
+        expect(n).toBe(filterProducts(all, { filter: filter as never, q }).length);
+      }
+    }
+    expect(countByFilter(all).todos).toBe(7);
+    expect(countByFilter(all).en_espera).toBe(1);
+  });
+  it('the legacy faltan_fotos value is an alias of falta_multimedia', () => {
+    expect(normalizeFilter('faltan_fotos')).toBe('falta_multimedia');
+    expect(normalizeFilter('listos')).toBe('listos');
   });
 });
