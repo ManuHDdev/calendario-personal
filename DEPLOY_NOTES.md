@@ -444,3 +444,45 @@ pasa a "Este enlace no existe o ha sido revocado".
 
 - Respaldar los volúmenes `manuales_pgdata` y `manuales_data`.
 - No regenerar `MANUALES_DB_PASSWORD` si la base ya existe.
+
+## `coches` — nueva subapp (mantenimiento de los coches)
+
+Subapp nueva: backend Fastify + PostgreSQL + frontend estático. Contenedores `coches-db`,
+`coches-backend` (puerto 3020 solo dentro de `calendario-net`) y `coches-frontend`
+(imágenes `ghcr.io/manuhddev/coches-backend|frontend`). UI en `/coches/`.
+
+### 1. `/home/manu/coches/.env` en el VPS (ANTES del primer merge)
+
+El workflow solo copia `docker-compose.prod.yml` + `init.sql`; sin `.env` el
+`docker compose up` falla con "falta COCHES_...".
+
+```bash
+mkdir -p /home/manu/coches
+cat > /home/manu/coches/.env <<EOF2
+COCHES_DB_NAME=coches
+COCHES_DB_USER=coches
+COCHES_DB_PASSWORD=$(openssl rand -hex 24)
+EOF2
+chmod 600 /home/manu/coches/.env
+```
+
+No regenerar `COCHES_DB_PASSWORD` si la base ya existe.
+
+### 2. Roles de Keycloak
+
+Ejecutar `bash scripts/keycloak-update-realm.sh` contra producción: crea `coches_admin` /
+`coches_invitado` y asigna `coches_admin` a `propietario`. Quien ya sea `admin` puede usar
+la app sin este paso.
+
+### 3. Desplegar (lo hace `coches-ci.yml` al mergear a `main`)
+
+Primera vez: los paquetes GHCR nuevos pueden nacer privados; si el `pull` falla con
+`denied`, darles acceso igual que al resto. Comprobación:
+
+```bash
+docker exec coches-backend node -e "require('http').get('http://localhost:3020/coches/api/health', r => console.log(r.statusCode))"
+docker compose -f /home/manu/coches/docker-compose.prod.yml ps
+```
+
+El bloque `location /coches/` de nginx lo publica `ci.yml` y la entrada del menú
+`launcher-ci.yml`, ambos en el mismo merge. Respaldar el volumen `coches_pgdata`.

@@ -3,7 +3,7 @@ import type { UserOut, UserFormData } from '../types';
 import PasswordInput from './PasswordInput';
 import './UserModal.css';
 
-const ALL_ROLES = ['admin', 'familia', 'invitado', 'paraisos_admin', 'mapacyd_admin', 'mapacyd_invitado', 'reparto_admin', 'reparto_invitado', 'mensajeria_admin', 'mensajeria_invitado', 'tenis_admin', 'tenis_invitado', 'descargas_admin', 'descargas_invitado', 'viajes_admin', 'viajes_invitado', 'vine_admin', 'vine_invitado', 'manuales_admin', 'manuales_invitado'];
+const ALL_ROLES = ['admin', 'familia', 'invitado', 'paraisos_admin', 'mapacyd_admin', 'mapacyd_invitado', 'reparto_admin', 'reparto_invitado', 'mensajeria_admin', 'mensajeria_invitado', 'tenis_admin', 'tenis_invitado', 'descargas_admin', 'descargas_invitado', 'viajes_admin', 'viajes_invitado', 'vine_admin', 'vine_invitado', 'manuales_admin', 'manuales_invitado', 'coches_admin', 'coches_invitado'];
 
 interface Props {
   user: UserOut | null; // null = crear
@@ -72,6 +72,8 @@ export default function UserModal({ user, onSave, onCancel }: Props) {
     vine_invitado: 'Invitado Vine Reseñas',
     manuales_admin: 'Admin Manuales',
     manuales_invitado: 'Invitado Manuales',
+    coches_admin: 'Admin Coches',
+    coches_invitado: 'Invitado Coches',
   };
   const roleColors: Record<string, string> = {
     admin: '#0071e3',
@@ -94,6 +96,8 @@ export default function UserModal({ user, onSave, onCancel }: Props) {
     vine_invitado: '#eba3f7',
     manuales_admin: '#0f766e',
     manuales_invitado: '#7fc8c0',
+    coches_admin: '#3b5b8c',
+    coches_invitado: '#9db2d3',
   };
 
   return (

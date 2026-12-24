@@ -1,0 +1,23 @@
+services:
+  coches-db:
+    image: postgres:15
+    container_name: coches-db-local
+    ports:
+      - "5449:5432"
+    environment:
+      POSTGRES_DB: coches
+      POSTGRES_USER: coches
+      POSTGRES_PASSWORD: coches123
+    volumes:
+      - coches_local_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coches -d coches"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  coches_local_data:
