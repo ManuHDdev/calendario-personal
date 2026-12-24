@@ -31,6 +31,8 @@ const ROLE_LABEL: Record<string, string> = {
   vine_invitado: 'Invitado Vine Reseñas',
   manuales_admin: 'Admin Manuales',
   manuales_invitado: 'Invitado Manuales',
+  coches_admin: 'Admin Coches',
+  coches_invitado: 'Invitado Coches',
 };
 const ROLE_COLOR: Record<string, string> = {
   admin: '#0071e3',
@@ -53,6 +55,8 @@ const ROLE_COLOR: Record<string, string> = {
   vine_invitado: '#eba3f7',
   manuales_admin: '#0f766e',
   manuales_invitado: '#7fc8c0',
+  coches_admin: '#3b5b8c',
+  coches_invitado: '#9db2d3',
 };
 
 // Con más badges de estos el resto se resume en un chip "+N" para que todas las filas midan lo mismo.

@@ -47,6 +47,9 @@
 #   manuales backend      →  :3019
 #   manuales frontend     →  :5196
 #   PostgreSQL          →  :5448   (manuales)
+#   coches backend        →  :3020
+#   coches frontend       →  :5197
+#   PostgreSQL          →  :5449   (coches)
 #   launcher (menú apps)  →  :5195  (/launcher/, proxeado por cada frontend)
 # ─────────────────────────────────────────────────────────────────────────────
 set -eo pipefail
@@ -96,6 +99,7 @@ cleanup() {
   warn "  cd viajes/infra && docker compose -f docker-compose.local.yml down"
   warn "  cd vine-resenas/infra && docker compose -f docker-compose.local.yml down"
   warn "  cd manuales/infra && docker compose -f docker-compose.local.yml down"
+  warn "  cd coches/infra && docker compose -f docker-compose.local.yml down"
 }
 trap cleanup EXIT INT TERM
 
@@ -193,6 +197,9 @@ info "PostgreSQL (vine-resenas :5447)..."
 info "PostgreSQL (manuales :5448)..."
 (cd "$SCRIPT_DIR/manuales/infra" && docker compose -f docker-compose.local.yml up -d)
 
+info "PostgreSQL (coches :5449)..."
+(cd "$SCRIPT_DIR/coches/infra" && docker compose -f docker-compose.local.yml up -d)
+
 # ── 4. Esperar servicios ──────────────────────────────────────────────────────
 header "Esperando servicios"
 
@@ -279,6 +286,12 @@ wait_for_container \
   "PostgreSQL manuales" \
   "manuales-db-local" \
   "docker exec manuales-db-local pg_isready -U manuales -d manuales" \
+  30
+
+wait_for_container \
+  "PostgreSQL coches" \
+  "coches-db-local" \
+  "docker exec coches-db-local pg_isready -U coches -d coches" \
   30
 
 wait_for_container \
@@ -523,6 +536,18 @@ start_bg "manuales-backend :3019" "manuales-backend.log" "$SCRIPT_DIR/manuales/b
       CORS_ORIGIN="http://localhost:5196" \
   npm run dev
 
+ensure_deps "$SCRIPT_DIR/coches/backend"
+start_bg "coches-backend :3020" "coches-backend.log" "$SCRIPT_DIR/coches/backend" \
+  env PORT=3020 \
+      COCHES_DB_HOST="localhost" \
+      COCHES_DB_PORT="5449" \
+      COCHES_DB_NAME="coches" \
+      COCHES_DB_USER="coches" \
+      COCHES_DB_PASSWORD="coches123" \
+      KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs" \
+      CORS_ORIGIN="http://localhost:5197" \
+  npm run dev
+
 start_bg "calendario-backend :8081" "calendario-backend.log" "$SCRIPT_DIR/backend" \
   mvn spring-boot:run -Dspring-boot.run.profiles=dev
 
@@ -595,6 +620,10 @@ start_bg "vine-resenas-frontend :5193" "vine-resenas-frontend.log" "$SCRIPT_DIR/
 
 ensure_deps "$SCRIPT_DIR/manuales/frontend"
 start_bg "manuales-frontend :5196" "manuales-frontend.log" "$SCRIPT_DIR/manuales/frontend" \
+  npm run dev
+
+ensure_deps "$SCRIPT_DIR/coches/frontend"
+start_bg "coches-frontend :5197" "coches-frontend.log" "$SCRIPT_DIR/coches/frontend" \
   npm run dev
 
 ensure_deps "$SCRIPT_DIR/simuladores/frontend"
@@ -698,6 +727,10 @@ echo ""
 echo -e "  ${CYAN}Manuales${NC}"
 echo -e "    Frontend         →  ${BOLD}http://localhost:5196/manuales/${NC}"
 echo -e "    Backend health   →  http://localhost:3019/manuales/api/health"
+echo ""
+echo -e "  ${CYAN}Coches${NC}"
+echo -e "    Frontend         →  ${BOLD}http://localhost:5197/coches/${NC}"
+echo -e "    Backend health   →  http://localhost:3020/coches/api/health"
 echo ""
 echo -e "  ${CYAN}Simuladores${NC} (sin backend, simulaciones en el navegador)"
 echo -e "    Frontend         →  ${BOLD}http://localhost:5194/simuladores/${NC}"

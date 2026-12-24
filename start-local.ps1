@@ -46,6 +46,9 @@
 #   manuales backend      →  :3019
 #   manuales frontend     →  :5196
 #   PostgreSQL          →  :5448   (manuales)
+#   coches backend        →  :3020
+#   coches frontend       →  :5197
+#   PostgreSQL          →  :5449   (coches)
 #   launcher (menú apps)  →  :5195  (/launcher/, proxeado por cada frontend)
 # ─────────────────────────────────────────────────────────────────────────────
 $ErrorActionPreference = "Stop"
@@ -80,6 +83,7 @@ function Cleanup {
   warn "  cd viajes\infra; docker compose -f docker-compose.local.yml down"
   warn "  cd vine-resenas\infra; docker compose -f docker-compose.local.yml down"
   warn "  cd manuales\infra; docker compose -f docker-compose.local.yml down"
+  warn "  cd coches\infra; docker compose -f docker-compose.local.yml down"
 }
 
 # Registrar cleanup al salir
@@ -174,6 +178,10 @@ docker compose -f docker-compose.local.yml up -d
 
 info "PostgreSQL (manuales :5448)..."
 Set-Location (Join-Path $SCRIPT_DIR "manuales\infra")
+docker compose -f docker-compose.local.yml up -d
+
+info "PostgreSQL (coches :5449)..."
+Set-Location (Join-Path $SCRIPT_DIR "coches\infra")
 docker compose -f docker-compose.local.yml up -d
 
 Set-Location $SCRIPT_DIR
@@ -346,6 +354,18 @@ do {
   Write-Host -NoNewline "."; Start-Sleep -Seconds 2
 } while ($true)
 Write-Host ""; info "  ✓ PostgreSQL (manuales) listo."
+
+# ── 5n. Esperar a PostgreSQL (coches) ─────────────────────────
+info "PostgreSQL coches..."
+$retries = 30
+do {
+  $r = docker compose -f "$SCRIPT_DIR\coches\infra\docker-compose.local.yml" exec -T coches-db pg_isready -U coches -d coches 2>$null
+  if ($LASTEXITCODE -eq 0) { break }
+  $retries--
+  if ($retries -le 0) { err "PostgreSQL (coches) no arrancó." }
+  Write-Host -NoNewline "."; Start-Sleep -Seconds 2
+} while ($true)
+Write-Host ""; info "  ✓ PostgreSQL (coches) listo."
 
 # ── 6. Esperar a Keycloak ────────────────────────────────────────────────────
 info "Keycloak (puede tardar ~30s la primera vez)..."
@@ -556,6 +576,16 @@ StartBackground "manuales-backend        :3019" "manuales-backend.log" `
      KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs";
      CORS_ORIGIN="http://localhost:5196" }
 
+# Coches backend
+EnsureDeps (Join-Path $SCRIPT_DIR "coches\backend")
+StartBackground "coches-backend        :3020" "coches-backend.log" `
+  (Join-Path $SCRIPT_DIR "coches\backend") `
+  "npm run dev" `
+  @{ PORT="3020"; COCHES_DB_HOST="localhost"; COCHES_DB_PORT="5449";
+     COCHES_DB_NAME="coches"; COCHES_DB_USER="coches"; COCHES_DB_PASSWORD="coches123";
+     KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs";
+     CORS_ORIGIN="http://localhost:5197" }
+
 # Calendario backend (Spring Boot) — solo si hay Maven; su ausencia no debe
 # tumbar las demás subapps Node.
 if ($HAS_MVN) {
@@ -635,6 +665,10 @@ StartBackground "vine-resenas-frontend    :5193" "vine-resenas-frontend.log" `
 EnsureDeps (Join-Path $SCRIPT_DIR "manuales\frontend")
 StartBackground "manuales-frontend        :5196" "manuales-frontend.log" `
   (Join-Path $SCRIPT_DIR "manuales\frontend") "npm run dev"
+
+EnsureDeps (Join-Path $SCRIPT_DIR "coches\frontend")
+StartBackground "coches-frontend        :5197" "coches-frontend.log" `
+  (Join-Path $SCRIPT_DIR "coches\frontend") "npm run dev"
 
 EnsureDeps (Join-Path $SCRIPT_DIR "simuladores\frontend")
 StartBackground "simuladores-frontend     :5194" "simuladores-frontend.log" `
@@ -741,6 +775,10 @@ Write-Host ""
 Write-Host "  Manuales" -ForegroundColor Cyan
 Write-Host "    Frontend         ->  http://localhost:5196/manuales/"
 Write-Host "    Backend health   ->  http://localhost:3019/manuales/api/health"
+Write-Host ""
+Write-Host "  Coches" -ForegroundColor Cyan
+Write-Host "    Frontend         ->  http://localhost:5197/coches/"
+Write-Host "    Backend health   ->  http://localhost:3020/coches/api/health"
 Write-Host ""
 Write-Host "  Simuladores (sin backend, simulaciones en el navegador)" -ForegroundColor Cyan
 Write-Host "    Frontend         ->  http://localhost:5194/simuladores/"

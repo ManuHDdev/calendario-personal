@@ -1,0 +1,131 @@
+name: CI/CD Coches
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'coches/**'
+      - '.github/workflows/coches-ci.yml'
+
+jobs:
+  lint-and-build-backend:
+    name: Coches · Build backend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install & build
+        working-directory: coches/backend
+        run: npm ci && npm run build
+
+      # Dominio (estado de las piezas, fechas, matrículas), validación, roles y rutas.
+      # No dependen de la base de datos; el test con Postgres real es `npm run test:pg`.
+      - name: Test
+        working-directory: coches/backend
+        run: npm test
+
+  lint-and-build-frontend:
+    name: Coches · Build frontend
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install & build
+        working-directory: coches/frontend
+        run: npm ci && npm run build
+
+      - name: Test
+        working-directory: coches/frontend
+        run: npm test --if-present
+
+  docker-build-and-push:
+    name: Coches · Docker build & push
+    runs-on: ubuntu-latest
+    needs: [lint-and-build-backend, lint-and-build-frontend]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set lowercase owner
+        run: echo "OWNER=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Build & push coches-backend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./coches/backend
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/coches-backend:latest
+            ghcr.io/${{ env.OWNER }}/coches-backend:${{ github.sha }}
+
+      - name: Build & push coches-frontend
+        uses: docker/build-push-action@v5
+        with:
+          context: ./coches/frontend
+          push: true
+          tags: |
+            ghcr.io/${{ env.OWNER }}/coches-frontend:latest
+            ghcr.io/${{ env.OWNER }}/coches-frontend:${{ github.sha }}
+
+  deploy:
+    name: Deploy · Coches VPS
+    runs-on: ubuntu-latest
+    needs: docker-build-and-push
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Copiar docker-compose e init.sql al VPS
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: manuhd.duckdns.org
+          port: 2269
+          username: manu
+          key: ${{ secrets.VPS_SSH_KEY }}
+          source: "coches/infra/docker-compose.prod.yml,coches/infra/init.sql"
+          target: /home/manu/coches
+          strip_components: 2
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: manuhd.duckdns.org
+          port: 2269
+          username: manu
+          key: ${{ secrets.VPS_SSH_KEY }}
+          script: |
+            set -e
+
+            cd /home/manu/coches
+
+            docker compose -f docker-compose.prod.yml pull coches-backend coches-frontend
+            docker compose -f docker-compose.prod.yml up -d coches-db coches-backend coches-frontend
+            docker compose -f docker-compose.prod.yml ps
+
+            # El bloque `location /coches/` de nginx/calendario.conf lo publica
+            # y recarga el job `Deploy · VPS` de ci.yml (copia calendario.conf al
+            # servidor en cada push a main), no este workflow.

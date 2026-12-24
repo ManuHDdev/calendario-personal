@@ -150,6 +150,20 @@
         "composite": false,
         "clientRole": false,
         "containerId": "calendario"
+      },
+      {
+        "name": "coches_admin",
+        "description": "Administrador de Coches — gestión completa de coches, piezas y cambios",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
+      },
+      {
+        "name": "coches_invitado",
+        "description": "Invitado de Coches — solo consulta de coches, piezas y cambios",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
       }
     ],
     "client": {

@@ -2443,11 +2443,55 @@ Frontend `:5196`, backend `:3019`, PostgreSQL `:5448`. `start-local.sh`/`start-l
 
 ---
 
+## Coches — control de mantenimiento de los coches
+
+### Ubicación
+Calendario/coches/ dentro del monorepo elbunkerdelingeniero.
+
+### Stack
+- Backend: Fastify + Node.js + TypeScript, validación con **Zod** (los mensajes se muestran tal cual en la UI), sin ORM
+- Frontend: React + Vite + TypeScript, tema claro/oscuro, launcher compartido
+- Base de datos: PostgreSQL 15, propia (`coches`): `coche` → `pieza` → `cambio`
+
+### Qué hace
+Portada con los coches (nombre, matrícula, piezas que tocan); cada coche muestra sus piezas por categoría (`motor`, `frenos`, `ruedas`, `otros`) con el último cambio, y cada pieza su historial (fecha, km, coste, taller, notas). Un coche nuevo nace con las 20 piezas habituales (`backend/src/domain/piezasPorDefecto.ts`) y se pueden añadir, editar y borrar piezas.
+
+### Roles
+- `admin` o `coches_admin` → gestión completa; `coches_invitado` → solo lectura; `familia` e `invitado` sin acceso
+
+### Rutas (`/coches/api/*`)
+`GET health` · `GET|POST coches` · `GET|PATCH|DELETE coches/:id` · `POST coches/:id/piezas` · `GET|PATCH|DELETE piezas/:id` (el GET incluye el historial) · `POST piezas/:id/cambios` · `PUT|DELETE cambios/:id`
+
+### Reglas de negocio
+- **Soft delete** en las tres tablas y en cascada (coche → piezas → cambios). Toda escritura bloquea primero la fila del coche (`FOR UPDATE`), así un borrado simultáneo no deja hijos activos.
+- **Matrícula**: se normaliza (`1234bcd` → `1234 BCD`), admite antiguas y extranjeras, y es única entre coches activos sin contar separadores (índice único parcial; 409).
+- **Fechas**: cadenas `YYYY-MM-DD` de punta a punta (`to_char` en SQL, nunca `Date` de `pg`); no se admiten futuras (hoy = Europe/Madrid).
+- **Kilómetros**: un cambio con más km que el coche sube los del coche; nunca los baja (para corregirlos, editar los km del coche).
+- **Recordatorio opcional** por pieza (cada X km y/o X meses). Nacen **vacíos** a propósito: dependen del manual de cada coche, no inventar valores. Estado en `domain/estado.ts`: `sin_datos`, `sin_intervalo`, `al_dia`, `pronto` (≤30 días o ≤1000 km, con tope del 20 % del intervalo), `vencido`.
+- Cualquier cambio de esquema va en `infra/init.sql` **y** en `backend/src/db/ensureSchema.ts` (un test los compara).
+
+### Tests
+`npm test` en `backend` y `frontend` (en CI). Opt-in con Postgres real: `cd coches/backend && npm run test:pg` (`embedded-postgres`, sin Docker). `npm run dev:fake` arranca la API en memoria y **sin autenticación** (solo escucha en 127.0.0.1) para trabajar la UI.
+
+### Variables de entorno del backend
+`COCHES_DB_HOST`, `COCHES_DB_NAME`, `COCHES_DB_USER`, `COCHES_DB_PASSWORD`, `COCHES_DB_PORT`, `KEYCLOAK_CERTS_URL`, `CORS_ORIGIN`, `PORT` (default 3020). El `.env` de producción se crea a mano antes del primer despliegue (ver `DEPLOY_NOTES.md`). Respaldar el volumen `coches_pgdata`.
+
+### Puertos locales
+Frontend `:5197`, backend `:3020`, PostgreSQL `:5449`. `start-local.sh`/`start-local.ps1` lo arrancan.
+
+### Red Docker
+`calendario-net` (externa)
+
+### Imágenes Docker
+`ghcr.io/manuhddev/coches-backend:latest`, `ghcr.io/manuhddev/coches-frontend:latest`
+
+---
+
 ## Sistema de roles (OBLIGATORIO conocer)
 
-Los veinte roles de realm en Keycloak son `admin`, `familia`, `invitado`, `paraisos_admin`, `mapacyd_admin`,
+Los veintidós roles de realm en Keycloak son `admin`, `familia`, `invitado`, `paraisos_admin`, `mapacyd_admin`,
 `mapacyd_invitado`, `reparto_admin`, `reparto_invitado`, `mensajeria_admin`, `mensajeria_invitado`,
-`tenis_admin`, `tenis_invitado`, `descargas_admin`, `descargas_invitado`, `viajes_admin`, `viajes_invitado`, `vine_admin`, `vine_invitado`, `manuales_admin`, `manuales_invitado`. Cualquier código que filtre por rol DEBE usar
+`tenis_admin`, `tenis_invitado`, `descargas_admin`, `descargas_invitado`, `viajes_admin`, `viajes_invitado`, `vine_admin`, `vine_invitado`, `manuales_admin`, `manuales_invitado`, `coches_admin`, `coches_invitado`. Cualquier código que filtre por rol DEBE usar
 exactamente estos nombres.
 
 | Rol                 | Acceso                                                       |
@@ -2472,6 +2516,8 @@ exactamente estos nombres.
 | vine_invitado       | Consulta de productos y reseñas en Vine Reseñas (solo lectura)   |
 | manuales_admin      | Crear, editar, borrar y compartir (enlaces públicos) manuales; subir imágenes y fuentes en Manuales |
 | manuales_invitado   | Lectura de los manuales en Manuales (sin editar, sin enlaces ni fuentes) |
+| coches_admin        | Gestión completa de coches, piezas y cambios en Coches (CRUD)    |
+| coches_invitado     | Consulta de coches, piezas e historial en Coches (solo lectura)  |
 
 Locales tampoco añade rol: solo `admin`, como Gastos/Ofertas/Ruta/Pisos.
 
@@ -2484,6 +2530,8 @@ Viajes añade `viajes_admin` (gestión completa) y `viajes_invitado` (solo lectu
 Vine Reseñas añade `vine_admin` (escritura) y `vine_invitado` (solo lectura). `vine_admin` se asigna a `propietario` por el script de realm; `vine_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'vine_admin', 'vine_invitado']`. Su API para Claude (`/vine-resenas/api/v1`) no usa roles de Keycloak sino un token bearer estático (`VINE_API_TOKEN`).
 
 Manuales añade `manuales_admin` (escritura) y `manuales_invitado` (solo lectura). `manuales_admin` se asigna a `propietario` por el script de realm; `manuales_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'manuales_admin', 'manuales_invitado']`. Quien no tiene cuenta solo ve un manual mediante un enlace público revocable (`/manuales/p/<token>`), sin Keycloak.
+
+Coches añade `coches_admin` (gestión completa) y `coches_invitado` (solo lectura). `coches_admin` se asigna a `propietario` por el script de realm; `coches_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'coches_admin', 'coches_invitado']`.
 
 Ytdl y Paraísos no aparecen en esta tabla porque son públicas: no requieren
 ningún rol ni sesión iniciada, a diferencia del resto de subapps. Gastos, Panel,
@@ -2515,7 +2563,7 @@ fue el segundo y `mensajeria_invitado` el tercero. A diferencia de los roles
 los tres se crean en el realm pero quedan sin asignar, delegables manualmente
 desde Panel cuando haga falta.
 
-El usuario por defecto se llama `propietario` y tiene roles `admin`, `paraisos_admin`, `mapacyd_admin`, `reparto_admin`, `mensajeria_admin`, `tenis_admin`, `descargas_admin`, `viajes_admin`, `vine_admin` y `manuales_admin`.
+El usuario por defecto se llama `propietario` y tiene roles `admin`, `paraisos_admin`, `mapacyd_admin`, `reparto_admin`, `mensajeria_admin`, `tenis_admin`, `descargas_admin`, `viajes_admin`, `vine_admin`, `manuales_admin` y `coches_admin`.
 
 ## Keycloak — configuración y despliegue
 
@@ -2572,6 +2620,7 @@ su contenido tras aplicar las instrucciones (dejar el archivo vacío).
 | Vine Reseñas       | :5193    | :3018   |
 | Simuladores        | :5194    | —       |
 | Manuales           | :5196    | :3019   |
+| Coches             | :5197    | :3020   |
 | Keycloak           | :8080    | —       |
 | PostgreSQL (cal)   | :5433    | —       |
 | PostgreSQL (mapacyd)| :5434   | —       |
@@ -2589,6 +2638,7 @@ su contenido tras aplicar las instrucciones (dejar el archivo vacío).
 | PostgreSQL (semaforos)| :5445 | —      |
 | PostgreSQL (vine-resenas)| :5447 | —   |
 | PostgreSQL (manuales)| :5448  | —       |
+| PostgreSQL (coches)| :5449   | —       |
 
 ## Deuda técnica conocida
 
