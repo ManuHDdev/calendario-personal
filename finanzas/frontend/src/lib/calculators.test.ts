@@ -798,6 +798,22 @@ describe('calcularAlquilerRentabilidad', () => {
     expect(conReforma.roiSinApalancamientoPct).toBeCloseTo((12000 / 125000) * 100, 2);
   });
 
+  it('desglosa el dinero necesario: entrada + gastos de compra + reforma = inversión inicial', () => {
+    const r = calcularAlquilerRentabilidad({
+      precioVivienda: 100000,
+      entradaPct: 20,
+      gastosCompraPct: 10,
+      gastosReforma: 15000,
+      tinHipotecaPct: 3,
+      plazoHipotecaAnios: 25,
+      alquilerMensual: 800,
+    });
+    expect(r.entradaEuros).toBeCloseTo(20000, 5);
+    expect(r.gastosCompraEuros).toBeCloseTo(10000, 5);
+    expect(r.gastosReformaEuros).toBe(15000);
+    expect(r.inversionInicial).toBeCloseTo(r.entradaEuros + r.gastosCompraEuros + r.gastosReformaEuros, 5);
+  });
+
   it('sin reforma (omitida o 0) el resultado no cambia, y una reforma negativa lanza', () => {
     const base = {
       precioVivienda: 100000,
