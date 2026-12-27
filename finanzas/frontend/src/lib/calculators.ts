@@ -1065,7 +1065,12 @@ export type VeredictoAlquiler = 'Merece la pena' | 'Dudoso' | 'No merece la pena
 export interface AlquilerRentabilidadResultado {
   capitalPrestamo: number;
   cuotaMensualHipoteca: number;
+  /** Dinero que hay que tener ahorrado: entradaEuros + gastosCompraEuros + gastosReformaEuros. */
   inversionInicial: number;
+  /** Desglose de inversionInicial. */
+  entradaEuros: number;
+  gastosCompraEuros: number;
+  gastosReformaEuros: number;
   ingresoAlquilerAnualEfectivo: number;
   gastosOperativosAnuales: number;
   noiAnual: number;
@@ -1075,7 +1080,7 @@ export interface AlquilerRentabilidadResultado {
   rentabilidadNetaSobreInversionPct: number;
   /**
    * ROI sin apalancamiento (como si se pagara al contado, sin hipoteca):
-   * ingresoAlquilerAnualEfectivo / (precioVivienda * (1 + gastosCompraPct/100)) * 100.
+   * ingresoAlquilerAnualEfectivo / (precioVivienda * (1 + gastosCompraPct/100) + reforma) * 100.
    * A diferencia de rentabilidadNetaSobreInversionPct, NO resta gastos
    * operativos (IBI, comunidad, seguro, mantenimiento, gestoría) ni cuota de
    * hipoteca — es la renta efectiva (ya descontado el vacío) sobre el coste
@@ -1129,7 +1134,9 @@ export function calcularAlquilerRentabilidad(
   const numeroCuotas = Math.round(plazoHipotecaAnios * 12);
   const cuotaMensualHipoteca = amortizacionFrancesa(capitalPrestamo, tinHipotecaPct, numeroCuotas);
 
-  const inversionInicial = (precioVivienda * (entradaPct + gastosCompraPct)) / 100 + gastosReforma;
+  const entradaEuros = (precioVivienda * entradaPct) / 100;
+  const gastosCompraEuros = (precioVivienda * gastosCompraPct) / 100;
+  const inversionInicial = entradaEuros + gastosCompraEuros + gastosReforma;
   const ingresoAlquilerAnualEfectivo = alquilerMensual * 12 * (1 - tasaVacioPct / 100);
   const gastosOperativosAnuales =
     ibiAnual +
@@ -1166,6 +1173,9 @@ export function calcularAlquilerRentabilidad(
     capitalPrestamo,
     cuotaMensualHipoteca,
     inversionInicial,
+    entradaEuros,
+    gastosCompraEuros,
+    gastosReformaEuros: gastosReforma,
     ingresoAlquilerAnualEfectivo,
     gastosOperativosAnuales,
     noiAnual,

@@ -75,10 +75,27 @@ export default function AlquilerRentabilidadCalculator() {
       resultado={
         resultado && (
           <>
-            <div className="resultado-linea">
-              <span>Inversión inicial necesaria</span>
+            <div className="resultado-linea resultado-principal">
+              <span>Dinero que necesitas tener ahorrado para comprar</span>
               <strong>{formatEUR(resultado.inversionInicial)}</strong>
             </div>
+            <div className="resultado-linea">
+              <span>· Entrada ({entradaPct}% del precio)</span>
+              <strong>{formatEUR(resultado.entradaEuros)}</strong>
+            </div>
+            <div className="resultado-linea">
+              <span>· Gastos de compra ({gastosCompraPct}%)</span>
+              <strong>{formatEUR(resultado.gastosCompraEuros)}</strong>
+            </div>
+            {resultado.gastosReformaEuros > 0 && (
+              <div className="resultado-linea">
+                <span>· Reforma</span>
+                <strong>{formatEUR(resultado.gastosReformaEuros)}</strong>
+              </div>
+            )}
+            <p className="calculator-help-text">
+              Es lo que tiene que salir de tu bolsillo antes de recibir las llaves; el resto ({formatEUR(resultado.capitalPrestamo)}) lo financia el banco. No incluye un colchón de emergencia: si quieres tenerlo, súmalo aparte.
+            </p>
             <div className="resultado-linea">
               <span>Cashflow mensual neto</span>
               <strong>{formatEUR(resultado.cashflowMensualNeto)}</strong>
