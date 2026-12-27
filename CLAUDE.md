@@ -1873,6 +1873,26 @@ la gráfica (no se asume revalorización por la obra). El buscador por zona
 sigue usando su propio ajuste por listing (suma la reforma al precio), sin
 cambios.
 
+**Costes extra e IRPF (nuevo).** `AlquilerRentabilidadInput` admite además
+`imprevistosReformaPct`/`imprevistosMinimo` (solo si hay reforma), `mueblesCoste`
+y `revisionTecnicaCoste` (pago único, suman a `inversionInicial` y al coste
+total), `seguroImpagoPct` (sobre el alquiler anual contratado), `tasaBasuraAnual`
+y `derramasAnual` (suman a `gastosOperativosAnuales`, y por tanto al cashflow y
+a la proyección). **En la función todos valen 0 por defecto** (el buscador por
+zona no cambia); los valores sugeridos (3,5 % impago, 64 € basura, 300 €
+derramas, 10 % imprevistos con mínimo 3.000 €, 5.000 € muebles, 350 € revisión,
+gastos de compra 11 %, vacío 8 %, mantenimiento 0,8 %) viven solo en el
+formulario y son estimaciones. Nuevos resultados: `costeTotalAdquisicion` y
+`rentabilidadNetaSobreCosteTotalPct` ((ingreso efectivo − gastos) ÷ coste total,
+sin hipoteca). IRPF del **año 1** (`tipoMarginalPct`, `reduccionIrpfPct`,
+`amortizacionPct`, `porcentajeConstruccionPct`): base = alquiler − gastos −
+INTERESES del año 1 (no la cuota) − amortización; `irpf = max(0, base) × (1 −
+reducción) × tipo`. Con `tipoMarginalPct = 0` no hay impuesto. **El veredicto y
+la proyección año a año NO descuentan el IRPF** (los intereses bajan cada año);
+`cashflowAnualTrasIrpf` y `rentabilidadNetaTrasIrpfPct` se muestran aparte. La
+reducción (50 % general según la AEAT; 60/70/90 % en casos especiales) está en
+cambio constante, por eso es un campo editable.
+
 "Invertir para Airbnb" tiene el mismo campo `gastosReforma` (opcional,
 default 0, independiente de `amueblamientoInicial`), con idéntico tratamiento:
 al contado, suma a `inversionInicial` y a `costeTotalDeCompra`.
