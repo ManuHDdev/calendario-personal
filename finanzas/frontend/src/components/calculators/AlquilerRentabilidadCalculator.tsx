@@ -20,6 +20,7 @@ export default function AlquilerRentabilidadCalculator() {
   const [precioVivienda, setPrecioVivienda] = useState('150000');
   const [entradaPct, setEntradaPct] = useState('20');
   const [gastosCompraPct, setGastosCompraPct] = useState('10');
+  const [gastosReforma, setGastosReforma] = useState('0');
   const [tinHipotecaPct, setTinHipotecaPct] = useState('3');
   const [plazoHipotecaAnios, setPlazoHipotecaAnios] = useState('25');
   const [alquilerMensual, setAlquilerMensual] = useState('750');
@@ -42,6 +43,7 @@ export default function AlquilerRentabilidadCalculator() {
         precioVivienda: Number(precioVivienda),
         entradaPct: Number(entradaPct),
         gastosCompraPct: Number(gastosCompraPct),
+        gastosReforma: gastosReforma ? Number(gastosReforma) : 0,
         tinHipotecaPct: Number(tinHipotecaPct),
         plazoHipotecaAnios: Number(plazoHipotecaAnios),
         alquilerMensual: Number(alquilerMensual),
@@ -183,6 +185,19 @@ export default function AlquilerRentabilidadCalculator() {
       <p className="calculator-help-text">
         Notaría, registro, impuestos de transmisión y gestoría de la compra. El 10% es una estimación habitual
         (mismo criterio que la calculadora "Ahorro necesario").
+      </p>
+
+      <NumberField
+        label="Reforma necesaria (opcional)"
+        suffix="€"
+        value={gastosReforma}
+        onChange={setGastosReforma}
+        required={false}
+      />
+      <p className="calculator-help-text">
+        Obras para dejar la vivienda lista para alquilar (cocina, baño, pintura, instalaciones…). Se paga al
+        contado, fuera de la hipoteca: se suma a la inversión inicial y al coste total de compra. Déjalo a 0 si
+        el piso ya está en condiciones.
       </p>
 
       <NumberField label="TIN de la hipoteca" suffix="%" value={tinHipotecaPct} onChange={setTinHipotecaPct} />
