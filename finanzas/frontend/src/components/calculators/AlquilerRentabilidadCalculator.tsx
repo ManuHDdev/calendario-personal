@@ -76,7 +76,7 @@ export default function AlquilerRentabilidadCalculator() {
         resultado && (
           <>
             <div className="resultado-linea resultado-principal">
-              <span>Dinero que necesitas tener ahorrado para comprar</span>
+              <span>Inversión inicial necesaria</span>
               <strong>{formatEUR(resultado.inversionInicial)}</strong>
             </div>
             <div className="resultado-linea">
