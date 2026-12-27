@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Navigate, NavLink, useParams } from 'react-router-dom';
 import BunkerLauncher from '../components/BunkerLauncher';
 import ThemeToggle from '../components/ThemeToggle';
 import InteresCompuestoCalculator from '../components/calculators/InteresCompuestoCalculator';
@@ -53,8 +53,11 @@ const CALCULADORAS: CalculadoraDef[] = [
 ];
 
 export default function FinanzasPage() {
-  const [activa, setActiva] = useState(CALCULADORAS[0].id);
-  const actual = CALCULADORAS.find((c) => c.id === activa) ?? CALCULADORAS[0];
+  const { calculadoraId } = useParams<{ calculadoraId: string }>();
+  const actual = CALCULADORAS.find((c) => c.id === calculadoraId);
+
+  // Sin id, o con uno que no existe, se va a la primera (URL canónica incluida).
+  if (!actual) return <Navigate to={`/${CALCULADORAS[0].id}`} replace />;
   const Calculadora = actual.Componente;
 
   return (
@@ -72,13 +75,13 @@ export default function FinanzasPage() {
       <div className="finanzas-body">
         <nav className="finanzas-tabs" aria-label="Calculadoras">
           {CALCULADORAS.map((c) => (
-            <button
+            <NavLink
               key={c.id}
-              className={`finanzas-tab${c.id === activa ? ' finanzas-tab--activa' : ''}`}
-              onClick={() => setActiva(c.id)}
+              to={`/${c.id}`}
+              className={({ isActive }) => `finanzas-tab${isActive ? ' finanzas-tab--activa' : ''}`}
             >
               {c.nombre}
-            </button>
+            </NavLink>
           ))}
         </nav>
 
