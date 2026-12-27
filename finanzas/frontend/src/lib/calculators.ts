@@ -1042,6 +1042,12 @@ export interface AlquilerRentabilidadInput {
   precioVivienda: number;
   entradaPct?: number;
   gastosCompraPct?: number;
+  /**
+   * Coste de la reforma necesaria antes de poder alquilar, en euros. Default 0.
+   * Se paga al contado (no entra en la hipoteca): suma a la inversión inicial y
+   * al coste total de adquisición, pero no cambia el capital financiado.
+   */
+  gastosReforma?: number;
   tinHipotecaPct: number;
   plazoHipotecaAnios: number;
   alquilerMensual: number;
@@ -1089,6 +1095,7 @@ export function calcularAlquilerRentabilidad(
     precioVivienda,
     entradaPct = 20,
     gastosCompraPct = 10,
+    gastosReforma = 0,
     tinHipotecaPct,
     plazoHipotecaAnios,
     alquilerMensual,
@@ -1104,6 +1111,7 @@ export function calcularAlquilerRentabilidad(
   validarNoNegativo(precioVivienda, 'El precio de la vivienda');
   validarNoNegativo(entradaPct, 'El porcentaje de entrada');
   validarNoNegativo(gastosCompraPct, 'Los gastos de compra');
+  validarNoNegativo(gastosReforma, 'Los gastos de reforma');
   validarNoNegativo(tinHipotecaPct, 'El TIN de la hipoteca');
   if (!Number.isFinite(plazoHipotecaAnios) || plazoHipotecaAnios <= 0) {
     throw new Error('El plazo de la hipoteca debe ser mayor que cero');
@@ -1121,7 +1129,7 @@ export function calcularAlquilerRentabilidad(
   const numeroCuotas = Math.round(plazoHipotecaAnios * 12);
   const cuotaMensualHipoteca = amortizacionFrancesa(capitalPrestamo, tinHipotecaPct, numeroCuotas);
 
-  const inversionInicial = (precioVivienda * (entradaPct + gastosCompraPct)) / 100;
+  const inversionInicial = (precioVivienda * (entradaPct + gastosCompraPct)) / 100 + gastosReforma;
   const ingresoAlquilerAnualEfectivo = alquilerMensual * 12 * (1 - tasaVacioPct / 100);
   const gastosOperativosAnuales =
     ibiAnual +
@@ -1136,7 +1144,7 @@ export function calcularAlquilerRentabilidad(
   const rentabilidadBrutaAnualPct = (ingresoAlquilerAnualEfectivo / precioVivienda) * 100;
   const rentabilidadNetaSobreInversionPct =
     inversionInicial > 0 ? (cashflowAnualNeto / inversionInicial) * 100 : 0;
-  const costeTotalDeCompra = precioVivienda * (1 + gastosCompraPct / 100);
+  const costeTotalDeCompra = precioVivienda * (1 + gastosCompraPct / 100) + gastosReforma;
   const roiSinApalancamientoPct =
     costeTotalDeCompra > 0 ? (ingresoAlquilerAnualEfectivo / costeTotalDeCompra) * 100 : 0;
 

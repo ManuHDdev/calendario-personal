@@ -776,6 +776,39 @@ describe('calcularAlquilerRentabilidad', () => {
     expect(r.veredicto).toBe('Merece la pena');
   });
 
+  it('la reforma se paga al contado: suma a la inversión inicial y al ROI sin apalancamiento, no a la hipoteca', () => {
+    const base = {
+      precioVivienda: 100000,
+      entradaPct: 20,
+      gastosCompraPct: 10,
+      tinHipotecaPct: 0,
+      plazoHipotecaAnios: 20,
+      alquilerMensual: 1000,
+      tasaVacioPct: 0,
+    };
+    const sinReforma = calcularAlquilerRentabilidad(base);
+    const conReforma = calcularAlquilerRentabilidad({ ...base, gastosReforma: 15000 });
+
+    expect(conReforma.inversionInicial).toBeCloseTo(sinReforma.inversionInicial + 15000, 5);
+    expect(conReforma.capitalPrestamo).toBeCloseTo(sinReforma.capitalPrestamo, 5);
+    expect(conReforma.cashflowAnualNeto).toBeCloseTo(sinReforma.cashflowAnualNeto, 5);
+    // cash-on-cash: 7000 / 45000
+    expect(conReforma.rentabilidadNetaSobreInversionPct).toBeCloseTo((7000 / 45000) * 100, 2);
+    // ROI sin apalancamiento: 12000 / (110000 + 15000)
+    expect(conReforma.roiSinApalancamientoPct).toBeCloseTo((12000 / 125000) * 100, 2);
+  });
+
+  it('sin reforma (omitida o 0) el resultado no cambia, y una reforma negativa lanza', () => {
+    const base = {
+      precioVivienda: 100000,
+      tinHipotecaPct: 3,
+      plazoHipotecaAnios: 20,
+      alquilerMensual: 800,
+    };
+    expect(calcularAlquilerRentabilidad({ ...base, gastosReforma: 0 })).toEqual(calcularAlquilerRentabilidad(base));
+    expect(() => calcularAlquilerRentabilidad({ ...base, gastosReforma: -1 })).toThrow('reforma');
+  });
+
   it('caso con cashflow negativo ("No merece la pena")', () => {
     // capitalPrestamo = 80000; cuotaMensual (TIN 0%, 120 cuotas) = 80000/120 = 666.67
     // ingresoAlquilerAnualEfectivo = 500*12 = 6000; gastos = mantenimiento 1000; noiAnual = 5000

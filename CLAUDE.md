@@ -1861,6 +1861,18 @@ en cualquier sitio que se usa), así que añadir frecuencias nuevas no
 requirió tocar ninguna otra lógica, solo el tipo, el mapa de periodos/año y
 las dos opciones nuevas en el `<select>`.
 
+### Reforma en "Comprar para alquilar" (nuevo)
+
+`AlquilerRentabilidadInput.gastosReforma` (€, default 0, opcional en el
+formulario): obras necesarias antes de poder alquilar. Se paga **al contado,
+fuera de la hipoteca**: suma a `inversionInicial` (por tanto baja el
+cash-on-cash y entra en el denominador del retorno total de la proyección) y
+al coste total del `roiSinApalancamientoPct`, pero no cambia
+`capitalPrestamo`, la cuota ni el cashflow. No se suma al patrimonio neto de
+la gráfica (no se asume revalorización por la obra). El buscador por zona
+sigue usando su propio ajuste por listing (suma la reforma al precio), sin
+cambios.
+
 ### Puerto local
 Frontend `:5187`, backend `:3014`.
 
