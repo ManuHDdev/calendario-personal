@@ -1058,6 +1058,35 @@ describe('simularProyeccionAlquiler', () => {
 });
 
 describe('calcularAirbnbRentabilidad', () => {
+  it('la reforma se paga al contado: suma a la inversión inicial y al ROI sin apalancamiento, no a la hipoteca', () => {
+    const base = {
+      precioVivienda: 100000,
+      entradaPct: 20,
+      gastosCompraPct: 10,
+      tinHipotecaPct: 0,
+      plazoHipotecaAnios: 20,
+      precioNocheMedio: 100,
+      ocupacionAnualPct: 50,
+      duracionMediaEstanciaNoches: 5,
+      gastosLimpiezaPorEstancia: 30,
+      comisionPlataformaPct: 3,
+      gestionPctIngresos: 0,
+      suministrosMensuales: 0,
+      mantenimientoPctAnual: 1,
+      amueblamientoInicial: 5000,
+    };
+    const sin = calcularAirbnbRentabilidad(base);
+    const con = calcularAirbnbRentabilidad({ ...base, gastosReforma: 12000 });
+
+    expect(con.inversionInicial).toBeCloseTo(sin.inversionInicial + 12000, 5);
+    expect(con.capitalPrestamo).toBeCloseTo(sin.capitalPrestamo, 5);
+    expect(con.cashflowAnualNeto).toBeCloseTo(sin.cashflowAnualNeto, 5);
+    // 18250 de ingreso bruto / (110000 compra + 5000 amueblamiento + 12000 reforma)
+    expect(con.roiSinApalancamientoPct).toBeCloseTo((18250 / 127000) * 100, 2);
+    expect(calcularAirbnbRentabilidad({ ...base, gastosReforma: 0 })).toEqual(sin);
+    expect(() => calcularAirbnbRentabilidad({ ...base, gastosReforma: -1 })).toThrow('reforma');
+  });
+
   it('caso claramente rentable ("Merece la pena"), verificado a mano', () => {
     // capitalPrestamo = 80000; cuotaMensual (TIN 0%, 240 cuotas) = 80000/240 = 333.33...
     // inversionInicial = 100000 * 30/100 = 30000

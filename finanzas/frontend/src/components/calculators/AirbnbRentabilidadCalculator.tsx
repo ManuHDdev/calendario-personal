@@ -36,6 +36,7 @@ export default function AirbnbRentabilidadCalculator() {
   const [tasaTuristicaPorNoche, setTasaTuristicaPorNoche] = useState('0');
   const [licenciaTuristicaAnual, setLicenciaTuristicaAnual] = useState('0');
   const [amueblamientoInicial, setAmueblamientoInicial] = useState('6000');
+  const [gastosReforma, setGastosReforma] = useState('0');
   const [umbralRentabilidadAceptablePct, setUmbralRentabilidadAceptablePct] = useState('8');
   const [resultado, setResultado] = useState<AirbnbRentabilidadResultado | null>(null);
   const [proyeccion, setProyeccion] = useState<ProyeccionAirbnbResultado | null>(null);
@@ -65,6 +66,7 @@ export default function AirbnbRentabilidadCalculator() {
         tasaTuristicaPorNoche: tasaTuristicaPorNoche ? Number(tasaTuristicaPorNoche) : 0,
         licenciaTuristicaAnual: licenciaTuristicaAnual ? Number(licenciaTuristicaAnual) : 0,
         amueblamientoInicial: amueblamientoInicial ? Number(amueblamientoInicial) : 0,
+        gastosReforma: gastosReforma ? Number(gastosReforma) : 0,
         umbralRentabilidadAceptablePct: Number(umbralRentabilidadAceptablePct),
       };
       const r = calcularAirbnbRentabilidad(input);
@@ -355,6 +357,18 @@ export default function AirbnbRentabilidadCalculator() {
       <p className="calculator-help-text">
         Equipar el piso para alquiler turístico (muebles, electrodomésticos, menaje, ropa de cama). Es un coste
         ÚNICO que se suma a la inversión inicial, no a los gastos de cada año.
+      </p>
+
+      <NumberField
+        label="Reforma necesaria (opcional)"
+        suffix="€"
+        value={gastosReforma}
+        onChange={setGastosReforma}
+        required={false}
+      />
+      <p className="calculator-help-text">
+        Obras para dejar la vivienda lista para alquilar (cocina, baño, pintura, instalaciones…). Se paga al
+        contado, fuera de la hipoteca, y se suma a la inversión inicial. Es independiente del amueblamiento.
       </p>
 
       <NumberField

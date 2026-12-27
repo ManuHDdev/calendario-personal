@@ -1451,6 +1451,8 @@ export interface AirbnbRentabilidadInput {
   licenciaTuristicaAnual?: number;
   /** Coste ÚNICO de amueblar/equipar el piso para alquiler turístico — se suma a la inversión inicial, no a los gastos anuales. */
   amueblamientoInicial?: number;
+  /** Coste ÚNICO de la reforma previa a poder alquilar, pagado al contado (fuera de la hipoteca). Default 0. */
+  gastosReforma?: number;
   umbralRentabilidadAceptablePct?: number;
 }
 
@@ -1501,6 +1503,7 @@ export function calcularAirbnbRentabilidad(
     tasaTuristicaPorNoche = 0,
     licenciaTuristicaAnual = 0,
     amueblamientoInicial = 0,
+    gastosReforma = 0,
     umbralRentabilidadAceptablePct = 8,
   } = input;
 
@@ -1529,13 +1532,14 @@ export function calcularAirbnbRentabilidad(
   validarNoNegativo(tasaTuristicaPorNoche, 'La tasa turística por noche');
   validarNoNegativo(licenciaTuristicaAnual, 'La licencia turística anual');
   validarNoNegativo(amueblamientoInicial, 'El amueblamiento inicial');
+  validarNoNegativo(gastosReforma, 'Los gastos de reforma');
   validarNoNegativo(umbralRentabilidadAceptablePct, 'El umbral de rentabilidad aceptable');
 
   const capitalPrestamo = precioVivienda * (1 - entradaPct / 100);
   const numeroCuotas = Math.round(plazoHipotecaAnios * 12);
   const cuotaMensualHipoteca = amortizacionFrancesa(capitalPrestamo, tinHipotecaPct, numeroCuotas);
 
-  const inversionInicial = (precioVivienda * (entradaPct + gastosCompraPct)) / 100 + amueblamientoInicial;
+  const inversionInicial = (precioVivienda * (entradaPct + gastosCompraPct)) / 100 + amueblamientoInicial + gastosReforma;
 
   const nochesOcupadasAnio = 365 * (ocupacionAnualPct / 100);
   const numeroReservasAnio = nochesOcupadasAnio / duracionMediaEstanciaNoches;
@@ -1565,7 +1569,7 @@ export function calcularAirbnbRentabilidad(
   const rentabilidadBrutaAnualPct = (ingresoBrutoAnual / precioVivienda) * 100;
   const rentabilidadNetaSobreInversionPct =
     inversionInicial > 0 ? (cashflowAnualNeto / inversionInicial) * 100 : 0;
-  const costeTotalDeCompra = precioVivienda * (1 + gastosCompraPct / 100) + amueblamientoInicial;
+  const costeTotalDeCompra = precioVivienda * (1 + gastosCompraPct / 100) + amueblamientoInicial + gastosReforma;
   const roiSinApalancamientoPct =
     costeTotalDeCompra > 0 ? (ingresoBrutoAnual / costeTotalDeCompra) * 100 : 0;
 
