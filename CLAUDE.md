@@ -1873,6 +1873,10 @@ la gráfica (no se asume revalorización por la obra). El buscador por zona
 sigue usando su propio ajuste por listing (suma la reforma al precio), sin
 cambios.
 
+"Invertir para Airbnb" tiene el mismo campo `gastosReforma` (opcional,
+default 0, independiente de `amueblamientoInicial`), con idéntico tratamiento:
+al contado, suma a `inversionInicial` y a `costeTotalDeCompra`.
+
 ### Puerto local
 Frontend `:5187`, backend `:3014`.
 
