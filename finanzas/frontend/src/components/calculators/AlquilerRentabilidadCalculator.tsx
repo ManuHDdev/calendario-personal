@@ -16,20 +16,33 @@ const CLASE_VEREDICTO: Record<AlquilerRentabilidadResultado['veredicto'], string
   'No merece la pena': 'mala',
 };
 
+// Mínimo de imprevistos cuando hay reforma (la reforma casi nunca sale al precio previsto).
+const IMPREVISTOS_MINIMO_REFORMA = 3000;
+
 export default function AlquilerRentabilidadCalculator() {
   const [precioVivienda, setPrecioVivienda] = useState('150000');
   const [entradaPct, setEntradaPct] = useState('20');
-  const [gastosCompraPct, setGastosCompraPct] = useState('10');
+  const [gastosCompraPct, setGastosCompraPct] = useState('11');
   const [gastosReforma, setGastosReforma] = useState('0');
+  const [imprevistosReformaPct, setImprevistosReformaPct] = useState('10');
+  const [mueblesCoste, setMueblesCoste] = useState('5000');
+  const [revisionTecnicaCoste, setRevisionTecnicaCoste] = useState('350');
+  const [seguroImpagoPct, setSeguroImpagoPct] = useState('3.5');
+  const [tasaBasuraAnual, setTasaBasuraAnual] = useState('64');
+  const [derramasAnual, setDerramasAnual] = useState('300');
+  const [tipoMarginalPct, setTipoMarginalPct] = useState('30');
+  const [reduccionIrpfPct, setReduccionIrpfPct] = useState('50');
+  const [amortizacionPct, setAmortizacionPct] = useState('3');
+  const [porcentajeConstruccionPct, setPorcentajeConstruccionPct] = useState('70');
   const [tinHipotecaPct, setTinHipotecaPct] = useState('3');
   const [plazoHipotecaAnios, setPlazoHipotecaAnios] = useState('25');
   const [alquilerMensual, setAlquilerMensual] = useState('750');
   const [ibiAnual, setIbiAnual] = useState('300');
   const [comunidadMensual, setComunidadMensual] = useState('40');
   const [seguroHogarAnual, setSeguroHogarAnual] = useState('150');
-  const [mantenimientoPctAnual, setMantenimientoPctAnual] = useState('1');
+  const [mantenimientoPctAnual, setMantenimientoPctAnual] = useState('0.8');
   const [gestoriaPctAlquiler, setGestoriaPctAlquiler] = useState('0');
-  const [tasaVacioPct, setTasaVacioPct] = useState('5');
+  const [tasaVacioPct, setTasaVacioPct] = useState('8');
   const [umbralRentabilidadAceptablePct, setUmbralRentabilidadAceptablePct] = useState('5');
   const [resultado, setResultado] = useState<AlquilerRentabilidadResultado | null>(null);
   const [proyeccion, setProyeccion] = useState<ProyeccionAlquilerResultado | null>(null);
@@ -44,6 +57,17 @@ export default function AlquilerRentabilidadCalculator() {
         entradaPct: Number(entradaPct),
         gastosCompraPct: Number(gastosCompraPct),
         gastosReforma: gastosReforma ? Number(gastosReforma) : 0,
+        imprevistosReformaPct: Number(imprevistosReformaPct || 0),
+        imprevistosMinimo: IMPREVISTOS_MINIMO_REFORMA,
+        mueblesCoste: Number(mueblesCoste || 0),
+        revisionTecnicaCoste: Number(revisionTecnicaCoste || 0),
+        seguroImpagoPct: Number(seguroImpagoPct || 0),
+        tasaBasuraAnual: Number(tasaBasuraAnual || 0),
+        derramasAnual: Number(derramasAnual || 0),
+        tipoMarginalPct: Number(tipoMarginalPct || 0),
+        reduccionIrpfPct: Number(reduccionIrpfPct || 0),
+        amortizacionPct: Number(amortizacionPct || 0),
+        porcentajeConstruccionPct: Number(porcentajeConstruccionPct || 0),
         tinHipotecaPct: Number(tinHipotecaPct),
         plazoHipotecaAnios: Number(plazoHipotecaAnios),
         alquilerMensual: Number(alquilerMensual),
@@ -93,6 +117,24 @@ export default function AlquilerRentabilidadCalculator() {
                 <strong>{formatEUR(resultado.gastosReformaEuros)}</strong>
               </div>
             )}
+            {resultado.imprevistosEuros > 0 && (
+              <div className="resultado-linea">
+                <span>· Imprevistos de la reforma</span>
+                <strong>{formatEUR(resultado.imprevistosEuros)}</strong>
+              </div>
+            )}
+            {resultado.mueblesEuros > 0 && (
+              <div className="resultado-linea">
+                <span>· Muebles y equipamiento</span>
+                <strong>{formatEUR(resultado.mueblesEuros)}</strong>
+              </div>
+            )}
+            {resultado.revisionTecnicaEuros > 0 && (
+              <div className="resultado-linea">
+                <span>· Revisión técnica</span>
+                <strong>{formatEUR(resultado.revisionTecnicaEuros)}</strong>
+              </div>
+            )}
             <p className="calculator-help-text">
               Es lo que tiene que salir de tu bolsillo antes de recibir las llaves; el resto ({formatEUR(resultado.capitalPrestamo)}) lo financia el banco. No incluye un colchón de emergencia: si quieres tenerlo, súmalo aparte.
             </p>
@@ -116,6 +158,36 @@ export default function AlquilerRentabilidadCalculator() {
               <span>ROI sin apalancamiento (como si pagaras al contado)</span>
               <strong>{resultado.roiSinApalancamientoPct.toFixed(2)}%</strong>
             </div>
+            <div className="resultado-linea">
+              <span>Rentabilidad neta sobre el coste total (sin hipoteca)</span>
+              <strong>{resultado.rentabilidadNetaSobreCosteTotalPct.toFixed(2)}%</strong>
+            </div>
+            <p className="calculator-help-text">
+              (Alquiler cobrado − gastos anuales) ÷ coste total de adquisición ({formatEUR(resultado.costeTotalAdquisicion)}:
+              precio, gastos de compra, reforma, imprevistos, muebles y revisión).
+            </p>
+            {Number(tipoMarginalPct) > 0 && (
+              <>
+                <div className="resultado-linea">
+                  <span>IRPF estimado del año 1</span>
+                  <strong>{formatEUR(resultado.irpfAnualEstimado)}</strong>
+                </div>
+                <div className="resultado-linea">
+                  <span>Cashflow anual tras IRPF (año 1)</span>
+                  <strong>{formatEUR(resultado.cashflowAnualTrasIrpf)}</strong>
+                </div>
+                <div className="resultado-linea">
+                  <span>Rentabilidad neta tras IRPF (año 1)</span>
+                  <strong>{resultado.rentabilidadNetaTrasIrpfPct.toFixed(2)}%</strong>
+                </div>
+                <p className="calculator-help-text">
+                  Base = alquiler cobrado − gastos − intereses del año 1 ({formatEUR(resultado.interesesAnio1)}) −
+                  amortización ({formatEUR(resultado.amortizacionFiscalAnual)}) = {formatEUR(resultado.baseIrpfAnio1)}. El
+                  veredicto y la proyección año a año NO descuentan el IRPF (los intereses bajan cada año, así que solo
+                  se estima el primero). Es una estimación, no una declaración.
+                </p>
+              </>
+            )}
             <p className="calculator-help-text">
               Con apalancamiento usa el cashflow real tras hipoteca y gastos, sobre lo que realmente pones de tu
               bolsillo. Sin apalancamiento es la renta anual efectiva sobre el coste total de compra, sin restar
@@ -200,8 +272,8 @@ export default function AlquilerRentabilidadCalculator() {
 
       <NumberField label="Gastos de compra" suffix="%" value={gastosCompraPct} onChange={setGastosCompraPct} />
       <p className="calculator-help-text">
-        Notaría, registro, impuestos de transmisión y gestoría de la compra. El 10% es una estimación habitual
-        (mismo criterio que la calculadora "Ahorro necesario").
+        Notaría, registro, impuestos de transmisión y gestoría de la compra. En Extremadura (ITP del 8 %) sale
+        en torno al 11 %, porque en pisos baratos los gastos fijos pesan más; en otras comunidades suele rondar el 10 %.
       </p>
 
       <NumberField
@@ -215,6 +287,41 @@ export default function AlquilerRentabilidadCalculator() {
         Obras para dejar la vivienda lista para alquilar (cocina, baño, pintura, instalaciones…). Se paga al
         contado, fuera de la hipoteca: se suma a la inversión inicial y al coste total de compra. Déjalo a 0 si
         el piso ya está en condiciones.
+      </p>
+
+      <NumberField
+        label="Imprevistos de la reforma"
+        suffix="% de la reforma"
+        value={imprevistosReformaPct}
+        onChange={setImprevistosReformaPct}
+        required={false}
+      />
+      <p className="calculator-help-text">
+        Sobrecoste habitual de las obras (10-20 %), con un mínimo de {formatEUR(IMPREVISTOS_MINIMO_REFORMA)}. Solo se
+        aplica si hay reforma. Estimación, no un dato oficial.
+      </p>
+
+      <NumberField
+        label="Muebles y equipamiento (opcional)"
+        suffix="€"
+        value={mueblesCoste}
+        onChange={setMueblesCoste}
+        required={false}
+      />
+      <p className="calculator-help-text">
+        Pago único. Orientativo: 500 € si el piso ya está amueblado, 3.000-8.000 € si está vacío y lo alquilas
+        amueblado. Pon 0 si lo alquilas sin muebles.
+      </p>
+
+      <NumberField
+        label="Revisión técnica (opcional)"
+        suffix="€"
+        value={revisionTecnicaCoste}
+        onChange={setRevisionTecnicaCoste}
+        required={false}
+      />
+      <p className="calculator-help-text">
+        Inspección previa a la compra (instalación eléctrica, humedades, estructura). Orientativo: 200-500 €.
       </p>
 
       <NumberField label="TIN de la hipoteca" suffix="%" value={tinHipotecaPct} onChange={setTinHipotecaPct} />
@@ -251,6 +358,36 @@ export default function AlquilerRentabilidadCalculator() {
       <p className="calculator-help-text">El seguro del inmueble (no confundir con el seguro de vida vinculado a la hipoteca).</p>
 
       <NumberField
+        label="Seguro de impago (opcional)"
+        suffix="% del alquiler anual"
+        value={seguroImpagoPct}
+        onChange={setSeguroImpagoPct}
+        required={false}
+      />
+      <p className="calculator-help-text">Cubre las rentas no cobradas. Suele costar un 3-5 % del alquiler anual.</p>
+
+      <NumberField
+        label="Tasa de basura anual (opcional)"
+        suffix="€"
+        value={tasaBasuraAnual}
+        onChange={setTasaBasuraAnual}
+        required={false}
+      />
+      <p className="calculator-help-text">Depende del municipio (el valor por defecto es la cuota de Cáceres).</p>
+
+      <NumberField
+        label="Derramas anuales (opcional)"
+        suffix="€"
+        value={derramasAnual}
+        onChange={setDerramasAnual}
+        required={false}
+      />
+      <p className="calculator-help-text">
+        Obras de la comunidad (ascensor, fachada, tejado). Estimación: 0 € en una casa, 150-600 € en un piso. Si
+        las cuentas aquí, deja el mantenimiento en torno al 0,8 %: ese campo es solo para arreglos dentro del piso.
+      </p>
+
+      <NumberField
         label="Mantenimiento/reparaciones"
         suffix="% del valor/año"
         value={mantenimientoPctAnual}
@@ -275,7 +412,35 @@ export default function AlquilerRentabilidadCalculator() {
       <NumberField label="Tasa de vacío esperada" suffix="%" value={tasaVacioPct} onChange={setTasaVacioPct} />
       <p className="calculator-help-text">
         % del año que esperas que la vivienda esté vacía entre inquilinos (buscando uno nuevo, reformando…). El
-        5% equivale a, aproximadamente, medio mes sin alquilar al año.
+        8% equivale a, aproximadamente, un mes sin alquilar al año (criterio prudente; con estudiantes el verano
+        puede dejarlo corto).
+      </p>
+
+      <NumberField label="Tipo marginal del IRPF" suffix="%" value={tipoMarginalPct} onChange={setTipoMarginalPct} />
+      <p className="calculator-help-text">
+        Lo que pagas por el último euro que ganas; depende de tu sueldo (30 % es un valor medio). Pon 0 para no
+        estimar el IRPF.
+      </p>
+
+      <NumberField label="Reducción del IRPF" suffix="%" value={reduccionIrpfPct} onChange={setReduccionIrpfPct} />
+      <p className="calculator-help-text">
+        Reducción sobre el rendimiento neto del alquiler de vivienda: 50 % con carácter general; 60-90 % en casos
+        especiales (rehabilitada, zona tensionada con rebaja de renta). 0 % en alquiler de temporada. Las reglas han
+        cambiado varias veces: confírmalo en la AEAT para tu contrato.
+      </p>
+
+      <NumberField label="Amortización fiscal anual" suffix="%" value={amortizacionPct} onChange={setAmortizacionPct} />
+      <p className="calculator-help-text">Hacienda deja deducir un 3 % anual del valor de la construcción.</p>
+
+      <NumberField
+        label="Parte de construcción del coste"
+        suffix="%"
+        value={porcentajeConstruccionPct}
+        onChange={setPorcentajeConstruccionPct}
+      />
+      <p className="calculator-help-text">
+        El suelo no se amortiza. Si no lo sabes, usa 70 % (estimación); el recibo del IBI trae el reparto real
+        entre suelo y construcción.
       </p>
 
       <NumberField

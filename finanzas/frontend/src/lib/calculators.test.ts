@@ -814,6 +814,77 @@ describe('calcularAlquilerRentabilidad', () => {
     expect(r.inversionInicial).toBeCloseTo(r.entradaEuros + r.gastosCompraEuros + r.gastosReformaEuros, 5);
   });
 
+  it('costes extra: imprevistos (con mínimo), muebles y revisión suman a la inversión inicial; impago, basura y derramas a los gastos anuales', () => {
+    const base = {
+      precioVivienda: 100000,
+      entradaPct: 20,
+      gastosCompraPct: 10,
+      tinHipotecaPct: 0,
+      plazoHipotecaAnios: 20,
+      alquilerMensual: 1000,
+      tasaVacioPct: 0,
+      mantenimientoPctAnual: 0,
+    };
+    const sin = calcularAlquilerRentabilidad(base);
+    const con = calcularAlquilerRentabilidad({
+      ...base,
+      gastosReforma: 10000,
+      imprevistosReformaPct: 10, // 1000 < mínimo
+      imprevistosMinimo: 3000,
+      mueblesCoste: 5000,
+      revisionTecnicaCoste: 350,
+      seguroImpagoPct: 3.5, // 12000 * 3.5% = 420
+      tasaBasuraAnual: 64,
+      derramasAnual: 300,
+    });
+    expect(con.imprevistosEuros).toBe(3000);
+    expect(con.inversionInicial).toBeCloseTo(sin.inversionInicial + 10000 + 3000 + 5000 + 350, 5);
+    expect(con.gastosOperativosAnuales).toBeCloseTo(sin.gastosOperativosAnuales + 420 + 64 + 300, 5);
+    // coste total: 110000 + 10000 + 3000 + 5000 + 350
+    expect(con.costeTotalAdquisicion).toBeCloseTo(128350, 5);
+    // (12000 - 784) / 128350
+    expect(con.rentabilidadNetaSobreCosteTotalPct).toBeCloseTo((11216 / 128350) * 100, 4);
+  });
+
+  it('imprevistos solo aplican si hay reforma; por encima del mínimo manda el porcentaje', () => {
+    const base = { precioVivienda: 100000, tinHipotecaPct: 3, plazoHipotecaAnios: 20, alquilerMensual: 800, imprevistosReformaPct: 10, imprevistosMinimo: 3000 };
+    expect(calcularAlquilerRentabilidad(base).imprevistosEuros).toBe(0);
+    expect(calcularAlquilerRentabilidad({ ...base, gastosReforma: 50000 }).imprevistosEuros).toBe(5000);
+  });
+
+  it('IRPF año 1: base = alquiler - gastos - intereses - amortización; la reducción y el tipo marginal se aplican, base negativa = 0', () => {
+    // TIN 0% -> intereses 0. Gastos: solo mantenimiento 0.
+    const base = {
+      precioVivienda: 100000,
+      entradaPct: 20,
+      gastosCompraPct: 10,
+      tinHipotecaPct: 0,
+      plazoHipotecaAnios: 20,
+      alquilerMensual: 1000,
+      tasaVacioPct: 0,
+      mantenimientoPctAnual: 0,
+      tipoMarginalPct: 30,
+      reduccionIrpfPct: 50,
+    };
+    const r = calcularAlquilerRentabilidad(base);
+    // amortización: 110000 * 70% * 3% = 2310
+    expect(r.amortizacionFiscalAnual).toBeCloseTo(2310, 5);
+    expect(r.interesesAnio1).toBeCloseTo(0, 5);
+    expect(r.baseIrpfAnio1).toBeCloseTo(12000 - 2310, 5);
+    expect(r.irpfAnualEstimado).toBeCloseTo((12000 - 2310) * 0.5 * 0.3, 5);
+    expect(r.cashflowAnualTrasIrpf).toBeCloseTo(r.cashflowAnualNeto - r.irpfAnualEstimado, 5);
+
+    // Con hipoteca real, los intereses (no la cuota) reducen la base.
+    const conHipoteca = calcularAlquilerRentabilidad({ ...base, tinHipotecaPct: 4 });
+    expect(conHipoteca.interesesAnio1).toBeGreaterThan(3000);
+    expect(conHipoteca.interesesAnio1).toBeLessThan(conHipoteca.cuotaMensualHipoteca * 12);
+
+    // Base negativa -> sin impuesto; tipo 0 -> sin impuesto.
+    expect(calcularAlquilerRentabilidad({ ...base, alquilerMensual: 100 }).irpfAnualEstimado).toBe(0);
+    expect(calcularAlquilerRentabilidad({ ...base, tipoMarginalPct: 0 }).irpfAnualEstimado).toBe(0);
+    expect(() => calcularAlquilerRentabilidad({ ...base, reduccionIrpfPct: 120 })).toThrow('100%');
+  });
+
   it('sin reforma (omitida o 0) el resultado no cambia, y una reforma negativa lanza', () => {
     const base = {
       precioVivienda: 100000,

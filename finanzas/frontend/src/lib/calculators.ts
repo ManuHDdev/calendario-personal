@@ -1048,6 +1048,31 @@ export interface AlquilerRentabilidadInput {
    * al coste total de adquisición, pero no cambia el capital financiado.
    */
   gastosReforma?: number;
+  /** Imprevistos de la reforma, % sobre gastosReforma. Solo aplica si hay reforma. Default 0. */
+  imprevistosReformaPct?: number;
+  /** Mínimo de imprevistos (€) cuando hay reforma. Default 0. */
+  imprevistosMinimo?: number;
+  /** Muebles y equipamiento (€), pago único. Default 0. */
+  mueblesCoste?: number;
+  /** Revisión técnica / inspección previa a la compra (€), pago único. Default 0. */
+  revisionTecnicaCoste?: number;
+  /** Seguro de impago, % sobre el alquiler anual contratado (sin descontar vacío). Default 0. */
+  seguroImpagoPct?: number;
+  /** Tasa de basura (€/año). Default 0. */
+  tasaBasuraAnual?: number;
+  /** Derramas previstas de la comunidad (€/año). Default 0. */
+  derramasAnual?: number;
+  /**
+   * IRPF (estimación del AÑO 1, no entra en el cashflow principal ni en la
+   * proyección). Con tipoMarginalPct = 0 (default) no se calcula impuesto.
+   */
+  tipoMarginalPct?: number;
+  /** Reducción del rendimiento neto por alquiler de vivienda, % (50 general; 0 en alquiler de temporada). Default 0. */
+  reduccionIrpfPct?: number;
+  /** Amortización fiscal anual, % (3 en inmuebles). Default 3. */
+  amortizacionPct?: number;
+  /** % del coste que corresponde a construcción (el suelo no se amortiza). Default 70. */
+  porcentajeConstruccionPct?: number;
   tinHipotecaPct: number;
   plazoHipotecaAnios: number;
   alquilerMensual: number;
@@ -1071,6 +1096,9 @@ export interface AlquilerRentabilidadResultado {
   entradaEuros: number;
   gastosCompraEuros: number;
   gastosReformaEuros: number;
+  imprevistosEuros: number;
+  mueblesEuros: number;
+  revisionTecnicaEuros: number;
   ingresoAlquilerAnualEfectivo: number;
   gastosOperativosAnuales: number;
   noiAnual: number;
@@ -1089,6 +1117,18 @@ export interface AlquilerRentabilidadResultado {
    * efectiva 11.220€ → coste total 99.000€ → ROI 11.33% ≈ su "11.3%").
    */
   roiSinApalancamientoPct: number;
+  /** Coste total de adquisición: precio + gastos de compra + reforma + imprevistos + muebles + revisión. */
+  costeTotalAdquisicion: number;
+  /** (ingreso efectivo - gastos operativos anuales) / costeTotalAdquisicion * 100. Sin hipoteca. */
+  rentabilidadNetaSobreCosteTotalPct: number;
+  /** IRPF estimado del año 1 (0 si tipoMarginalPct es 0 o la base es negativa). */
+  irpfAnualEstimado: number;
+  /** Base imponible del año 1: ingreso - gastos - intereses - amortización (puede ser negativa). */
+  baseIrpfAnio1: number;
+  interesesAnio1: number;
+  amortizacionFiscalAnual: number;
+  cashflowAnualTrasIrpf: number;
+  rentabilidadNetaTrasIrpfPct: number;
   veredicto: VeredictoAlquiler;
   mensaje: string;
 }
@@ -1101,6 +1141,17 @@ export function calcularAlquilerRentabilidad(
     entradaPct = 20,
     gastosCompraPct = 10,
     gastosReforma = 0,
+    imprevistosReformaPct = 0,
+    imprevistosMinimo = 0,
+    mueblesCoste = 0,
+    revisionTecnicaCoste = 0,
+    seguroImpagoPct = 0,
+    tasaBasuraAnual = 0,
+    derramasAnual = 0,
+    tipoMarginalPct = 0,
+    reduccionIrpfPct = 0,
+    amortizacionPct = 3,
+    porcentajeConstruccionPct = 70,
     tinHipotecaPct,
     plazoHipotecaAnios,
     alquilerMensual,
@@ -1117,6 +1168,19 @@ export function calcularAlquilerRentabilidad(
   validarNoNegativo(entradaPct, 'El porcentaje de entrada');
   validarNoNegativo(gastosCompraPct, 'Los gastos de compra');
   validarNoNegativo(gastosReforma, 'Los gastos de reforma');
+  validarNoNegativo(imprevistosReformaPct, 'El porcentaje de imprevistos');
+  validarNoNegativo(imprevistosMinimo, 'El mínimo de imprevistos');
+  validarNoNegativo(mueblesCoste, 'El coste de los muebles');
+  validarNoNegativo(revisionTecnicaCoste, 'El coste de la revisión técnica');
+  validarNoNegativo(seguroImpagoPct, 'El porcentaje del seguro de impago');
+  validarNoNegativo(tasaBasuraAnual, 'La tasa de basura');
+  validarNoNegativo(derramasAnual, 'Las derramas');
+  validarNoNegativo(tipoMarginalPct, 'El tipo marginal del IRPF');
+  validarNoNegativo(reduccionIrpfPct, 'La reducción del IRPF');
+  validarNoNegativo(amortizacionPct, 'El porcentaje de amortización');
+  validarNoNegativo(porcentajeConstruccionPct, 'El porcentaje de construcción');
+  if (reduccionIrpfPct > 100) throw new Error('La reducción del IRPF no puede superar el 100%');
+  if (porcentajeConstruccionPct > 100) throw new Error('El porcentaje de construcción no puede superar el 100%');
   validarNoNegativo(tinHipotecaPct, 'El TIN de la hipoteca');
   if (!Number.isFinite(plazoHipotecaAnios) || plazoHipotecaAnios <= 0) {
     throw new Error('El plazo de la hipoteca debe ser mayor que cero');
@@ -1136,14 +1200,20 @@ export function calcularAlquilerRentabilidad(
 
   const entradaEuros = (precioVivienda * entradaPct) / 100;
   const gastosCompraEuros = (precioVivienda * gastosCompraPct) / 100;
-  const inversionInicial = entradaEuros + gastosCompraEuros + gastosReforma;
+  const imprevistosEuros =
+    gastosReforma > 0 ? Math.max((gastosReforma * imprevistosReformaPct) / 100, imprevistosMinimo) : 0;
+  const inversionInicial =
+    entradaEuros + gastosCompraEuros + gastosReforma + imprevistosEuros + mueblesCoste + revisionTecnicaCoste;
   const ingresoAlquilerAnualEfectivo = alquilerMensual * 12 * (1 - tasaVacioPct / 100);
   const gastosOperativosAnuales =
     ibiAnual +
     comunidadMensual * 12 +
     seguroHogarAnual +
     (precioVivienda * mantenimientoPctAnual) / 100 +
-    (ingresoAlquilerAnualEfectivo * gestoriaPctAlquiler) / 100;
+    (ingresoAlquilerAnualEfectivo * gestoriaPctAlquiler) / 100 +
+    (alquilerMensual * 12 * seguroImpagoPct) / 100 +
+    tasaBasuraAnual +
+    derramasAnual;
 
   const noiAnual = ingresoAlquilerAnualEfectivo - gastosOperativosAnuales;
   const cashflowAnualNeto = noiAnual - cuotaMensualHipoteca * 12;
@@ -1151,9 +1221,32 @@ export function calcularAlquilerRentabilidad(
   const rentabilidadBrutaAnualPct = (ingresoAlquilerAnualEfectivo / precioVivienda) * 100;
   const rentabilidadNetaSobreInversionPct =
     inversionInicial > 0 ? (cashflowAnualNeto / inversionInicial) * 100 : 0;
-  const costeTotalDeCompra = precioVivienda * (1 + gastosCompraPct / 100) + gastosReforma;
+  const costeTotalDeCompra =
+    precioVivienda * (1 + gastosCompraPct / 100) +
+    gastosReforma +
+    imprevistosEuros +
+    mueblesCoste +
+    revisionTecnicaCoste;
   const roiSinApalancamientoPct =
     costeTotalDeCompra > 0 ? (ingresoAlquilerAnualEfectivo / costeTotalDeCompra) * 100 : 0;
+  const rentabilidadNetaSobreCosteTotalPct =
+    costeTotalDeCompra > 0 ? (noiAnual / costeTotalDeCompra) * 100 : 0;
+
+  // IRPF del año 1. Se deducen los INTERESES de la hipoteca (no el capital
+  // devuelto) y la amortización fiscal sobre la parte de construcción del coste
+  // de adquisición + obras (muebles y revisión no se amortizan aquí).
+  const saldoTrasAnio1 = saldoPendienteHipotecaTrasAnios(capitalPrestamo, tinHipotecaPct, plazoHipotecaAnios, 1);
+  const interesesAnio1 = Math.max(0, cuotaMensualHipoteca * 12 - (capitalPrestamo - saldoTrasAnio1));
+  const costeAmortizable = precioVivienda * (1 + gastosCompraPct / 100) + gastosReforma + imprevistosEuros;
+  const amortizacionFiscalAnual =
+    (costeAmortizable * (porcentajeConstruccionPct / 100) * amortizacionPct) / 100;
+  const baseIrpfAnio1 =
+    ingresoAlquilerAnualEfectivo - gastosOperativosAnuales - interesesAnio1 - amortizacionFiscalAnual;
+  const irpfAnualEstimado =
+    Math.max(0, baseIrpfAnio1) * (1 - reduccionIrpfPct / 100) * (tipoMarginalPct / 100);
+  const cashflowAnualTrasIrpf = cashflowAnualNeto - irpfAnualEstimado;
+  const rentabilidadNetaTrasIrpfPct =
+    inversionInicial > 0 ? (cashflowAnualTrasIrpf / inversionInicial) * 100 : 0;
 
   let veredicto: VeredictoAlquiler;
   let mensaje: string;
@@ -1176,6 +1269,9 @@ export function calcularAlquilerRentabilidad(
     entradaEuros,
     gastosCompraEuros,
     gastosReformaEuros: gastosReforma,
+    imprevistosEuros,
+    mueblesEuros: mueblesCoste,
+    revisionTecnicaEuros: revisionTecnicaCoste,
     ingresoAlquilerAnualEfectivo,
     gastosOperativosAnuales,
     noiAnual,
@@ -1184,6 +1280,14 @@ export function calcularAlquilerRentabilidad(
     rentabilidadBrutaAnualPct,
     rentabilidadNetaSobreInversionPct,
     roiSinApalancamientoPct,
+    costeTotalAdquisicion: costeTotalDeCompra,
+    rentabilidadNetaSobreCosteTotalPct,
+    irpfAnualEstimado,
+    baseIrpfAnio1,
+    interesesAnio1,
+    amortizacionFiscalAnual,
+    cashflowAnualTrasIrpf,
+    rentabilidadNetaTrasIrpfPct,
     veredicto,
     mensaje,
   };
