@@ -1897,6 +1897,16 @@ cambio constante, por eso es un campo editable.
 default 0, independiente de `amueblamientoInicial`), con idéntico tratamiento:
 al contado, suma a `inversionInicial` y a `costeTotalDeCompra`.
 
+### URL por calculadora (nuevo)
+
+Cada pestaña de `FinanzasPage` tiene su propia ruta, `/finanzas/<id>` (el `id`
+de `CALCULADORAS`, p. ej. `/finanzas/alquiler-rentabilidad`), con `NavLink` en
+vez de estado local: recargar o compartir el enlace conserva la calculadora. Sin
+id o con uno desconocido se redirige a la primera. No hizo falta tocar nginx
+(`try_files ... /finanzas/index.html` ya hace de fallback SPA) ni Keycloak (el
+redirect de producción es `https://elbunkerdelingeniero.duckdns.org/*`). Los
+valores que el usuario teclea en una calculadora no viajan en la URL.
+
 ### Puerto local
 Frontend `:5187`, backend `:3014`.
 
