@@ -57,6 +57,7 @@ describe('Claude API auth', () => {
       ['POST', '/products/sync'],
       ['POST', '/products'],
       ['POST', `/products/${ASIN}/publicado`],
+      ['POST', `/products/${ASIN}/reabrir`],
       ['GET', `/media/${ASIN}/1-a.jpg`],
     ] as const) {
       const none = await app.inject({ method, url: API + url });
@@ -336,6 +337,58 @@ describe('UI routes', () => {
     expect(pub.json()).toMatchObject({ estado: 'publicado' });
     const undo = await app.inject({ method: 'PUT', url: `${API}/products/${ASIN}`, headers: auth, payload: { estado: 'listo' } });
     expect(undo.json()).toMatchObject({ estado: 'listo' });
+  });
+
+  describe('POST /v1/products/:asin/reabrir', () => {
+    const reabrir = (asin = ASIN, headers: Record<string, string> = auth) =>
+      app.inject({ method: 'POST', url: `${API}/products/${asin}/reabrir`, headers });
+
+    it('moves publicado back to pendiente keeping everything', async () => {
+      const kept = {
+        feedback: 'Va bien',
+        estrellas: 4,
+        guest_feedback: 'Me gusta',
+        resena_producto: 'p',
+        resena_resumida: 'r',
+        resena_extendida: 'e',
+      };
+      Object.assign(repo.products.get(ASIN)!, kept, { estado: 'publicado' });
+      await repo.addMedia({ asin: ASIN, filename: '1-a.jpg', type: 'photo', size: 3 });
+
+      const res = await reabrir();
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ asin: ASIN, estado: 'pendiente', ...kept });
+      const after = (await app.inject({ url: `${API}/products/${ASIN}`, headers: auth })).json();
+      expect(after).toMatchObject({ estado: 'pendiente', ...kept });
+      expect(after.media).toHaveLength(1);
+      expect((await app.inject({ url: `${UI}/counts` })).json()).toMatchObject({ publicado: 0, pendiente: 1, total: 1 });
+    });
+
+    it('409 from every other state, leaving it untouched', async () => {
+      for (const estado of ['pendiente', 'listo', 'en_espera', 'resena_generada'] as const) {
+        repo.products.get(ASIN)!.estado = estado;
+        const res = await reabrir();
+        expect(res.statusCode).toBe(409);
+        expect(res.json()).toMatchObject({ error: 'InvalidTransition' });
+        expect(repo.products.get(ASIN)!.estado).toBe(estado);
+      }
+    });
+
+    it('404 for an unknown ASIN and 401 without the token', async () => {
+      expect((await reabrir('B0NOTTHERE')).statusCode).toBe(404);
+      repo.products.get(ASIN)!.estado = 'publicado';
+      expect((await reabrir(ASIN, {})).statusCode).toBe(401);
+      expect(repo.products.get(ASIN)!.estado).toBe('publicado');
+    });
+
+    it('does not let PUT estado do the same thing', async () => {
+      repo.products.get(ASIN)!.estado = 'publicado';
+      const res = await app.inject({
+        method: 'PUT', url: `${API}/products/${ASIN}`, headers: auth, payload: { estado: 'pendiente' },
+      });
+      expect(res.statusCode).toBe(409);
+      expect(repo.products.get(ASIN)!.estado).toBe('publicado');
+    });
   });
 
   it('en_espera: park via /espera, hidden from other views, own filter, count, resume', async () => {

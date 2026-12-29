@@ -83,6 +83,12 @@ describe('CopyField', () => {
   });
 });
 
+async function confirmPublish() {
+  const confirm = screen.getByRole('button', { name: 'Sí, publicado' });
+  await waitFor(() => expect(confirm).toBeEnabled(), { timeout: 2000 });
+  await userEvent.click(confirm);
+}
+
 describe('DetailBody role gating and states', () => {
   beforeEach(() => vi.clearAllMocks());
   const renderBody = (p: Product, canWrite: boolean) =>
@@ -114,6 +120,7 @@ describe('DetailBody role gating and states', () => {
     renderBody(product({ estado: 'resena_generada' }), true);
     expect(screen.getAllByRole('button', { name: 'Copiar' })).toHaveLength(3);
     await userEvent.click(screen.getByRole('button', { name: 'Marcar como publicado' }));
+    await confirmPublish();
     await waitFor(() => expect(api.markPublicado).toHaveBeenCalledWith('B0TEST'));
   });
 
@@ -121,6 +128,7 @@ describe('DetailBody role gating and states', () => {
     const { unmount } = renderBody(product({ estado: 'listo' }), true);
     expect(screen.getByRole('button', { name: 'Poner en espera' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Marcar como publicado' }));
+    await confirmPublish();
     await waitFor(() => expect(api.markPublicado).toHaveBeenCalledWith('B0TEST'));
     unmount();
     for (const estado of ['pendiente', 'en_espera', 'publicado'] as const) {

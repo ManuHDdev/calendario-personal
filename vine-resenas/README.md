@@ -16,7 +16,8 @@ and a state, plus an API so Claude can read and write everything.
 | --- | --- |
 | `listo` | UI button / `POST /ui/products/:asin/listo` / `PUT /v1/products/:asin {estado:"listo"}`. Requires non-empty feedback and stars. |
 | `resena_generada` | Only via `PUT /v1/products/:asin/resena` (also allowed again from `resena_generada` to rewrite). `PUT /v1/products/:asin {estado:"resena_generada"}` is rejected with 409, except to reopen a `publicado` product. |
-| `publicado` | `POST .../publicado` (UI or API), and only from `listo` or `resena_generada` (409 from `pendiente`/`en_espera`). `PUT /v1/products/:asin {estado:"publicado"}` is rejected with 409. A published product can only be reopened to `resena_generada` or `listo` (use `listo` when it was published by hand and has no stored review). |
+| `publicado` | `POST .../publicado` (UI or API), and only from `listo` or `resena_generada` (409 from `pendiente`/`en_espera`). `PUT /v1/products/:asin {estado:"publicado"}` is rejected with 409. A published product can only be reopened to `resena_generada` or `listo` (use `listo` when it was published by hand and has no stored review), or to `pendiente` with `reabrir`. The web UI asks for confirmation before publishing. |
+| `pendiente` (reopen) | `POST /v1/products/:asin/reabrir` (API only): undoes an accidental publish, only from `publicado` (409 otherwise). Nothing is cleared: feedback, stars, media, guest feedback and stored review texts stay (the UI keeps showing the review). Unexpired guest links work again. `PUT {estado:"pendiente"}` still rejects a `publicado` product. |
 | `en_espera` | Stand-by for products that already have feedback/media/stars but are not ready: UI button "Poner en espera" / `POST /ui/products/:asin/espera` / `PUT /v1/products/:asin {estado:"en_espera"}`. Allowed only from `pendiente` and `listo`. Nothing is cleared. Leaving: UI "Sacar de espera" / `POST /ui/products/:asin/reanudar` goes to `listo` when feedback and stars are present, else `pendiente`; via `PUT` it may go to `pendiente` or `listo` (listo keeps the usual 409 `ProductIncomplete` rule). Excluded from every other list view; the Monday sync never touches it (sync only inserts unknown ASINs). |
 
 `PUT /v1/products/:asin` can set `estado` only among `pendiente`, `listo` and `en_espera`.
@@ -61,6 +62,9 @@ curl -fsS -X PUT -H "Authorization: Bearer $VINE_API_TOKEN" -H 'Content-Type: ap
 
 # Mark as published (only from listo or resena_generada, otherwise 409)
 curl -fsS -X POST -H "Authorization: Bearer $VINE_API_TOKEN" "$BASE/products/B0FQBYHJ17/publicado"
+
+# Undo an accidental publish: publicado -> pendiente, nothing is cleared (404 unknown ASIN, 409 from any other state)
+curl -fsS -X POST -H "Authorization: Bearer $VINE_API_TOKEN" "$BASE/products/B0FQBYHJ17/reabrir"
 
 # Sync new pending products from vine-bot -> { "created": ["B0..."], "skipped": 3 }
 curl -fsS -X POST -H "Authorization: Bearer $VINE_API_TOKEN" "$BASE/products/sync"

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { HttpError } from '../errors';
-import { assertCanStoreReview, assertEstadoViaPut, assertTransition, canTransition, isReadyForReview, resumeTarget } from './state';
+import { assertCanReopen, assertCanStoreReview, assertEstadoViaPut, assertTransition, canTransition, isReadyForReview, resumeTarget } from './state';
 
 const ready = { feedback: 'good', estrellas: 4 };
 const empty = { feedback: '', estrellas: null };
@@ -38,6 +38,13 @@ describe('state machine', () => {
     expect(canTransition('publicado', 'listo')).toBe(true);
     expect(canTransition('publicado', 'pendiente')).toBe(false);
     expect(canTransition('publicado', 'en_espera')).toBe(false);
+  });
+  it('reopens only a publicado product, and only through the dedicated action', () => {
+    expect(() => assertCanReopen({ estado: 'publicado' })).not.toThrow();
+    for (const estado of ['pendiente', 'listo', 'en_espera', 'resena_generada'] as const) {
+      expect(() => assertCanReopen({ estado })).toThrow(/not publicado/);
+    }
+    expect(() => assertTransition({ estado: 'publicado', ...ready }, 'pendiente')).toThrow(HttpError);
   });
   it('requires feedback and stars to mark listo', () => {
     expect(isReadyForReview(ready)).toBe(true);

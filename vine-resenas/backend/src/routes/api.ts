@@ -1,7 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { assertEstadoViaPut, assertTransition } from '../domain/state';
 import { parseAsin } from '../domain/validation';
-import { changeEstado, editProduct, requireProduct, storeResena, upsertProducts } from '../services/productService';
+import {
+  changeEstado,
+  editProduct,
+  reopenPublished,
+  requireProduct,
+  storeResena,
+  upsertProducts,
+} from '../services/productService';
 import { syncProducts } from '../services/syncService';
 import type { AppDeps } from './deps';
 import { V1_BASE, presentBare, presentProduct } from './presenters';
@@ -67,6 +74,12 @@ export function apiRoutes(deps: AppDeps) {
     app.post('/products/:asin/publicado', { onRequest }, async (request) => {
       const asin = parseAsin((request.params as { asin: string }).asin);
       return presentBare(await changeEstado(repo, asin, 'publicado'));
+    });
+
+    // Undo of an accidental publish: publicado -> pendiente, nothing is cleared.
+    app.post('/products/:asin/reabrir', { onRequest }, async (request) => {
+      const asin = parseAsin((request.params as { asin: string }).asin);
+      return presentBare(await reopenPublished(repo, asin));
     });
 
     app.get('/media/:asin/:filename', { onRequest }, async (request, reply) => {
