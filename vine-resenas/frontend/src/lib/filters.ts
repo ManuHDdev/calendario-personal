@@ -2,6 +2,7 @@ import type { Estado, ProductSummary, UiFilter } from '../types';
 
 export const FILTER_CHIPS: { value: UiFilter; label: string }[] = [
   { value: 'todos', label: 'Todos' },
+  { value: 'pendientes', label: 'Pendientes' },
   { value: 'falta_multimedia', label: 'Falta multimedia' },
   { value: 'falta_feedback', label: 'Falta feedback' },
   { value: 'casi_listos', label: 'Con feedback y multimedia' },
@@ -12,6 +13,7 @@ export const FILTER_CHIPS: { value: UiFilter; label: string }[] = [
 
 /** Empty-state text per tab; Todos / search results fall back to the generic message. */
 export const EMPTY_BY_FILTER: Partial<Record<UiFilter, string>> = {
+  pendientes: 'No hay productos pendientes.',
   falta_multimedia: 'Todos los productos tienen fotos o vídeo.',
   falta_feedback: 'No falta feedback ni estrellas en ningún producto.',
   casi_listos: 'No hay productos con feedback y multimedia pendientes de marcar como listos.',

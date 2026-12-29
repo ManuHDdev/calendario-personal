@@ -6,6 +6,7 @@ export const SEARCH_PARAM = 'q';
 
 const FILTROS: readonly UiFilter[] = [
   'todos',
+  'pendientes',
   'falta_multimedia',
   'falta_feedback',
   'casi_listos',

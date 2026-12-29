@@ -9,6 +9,7 @@ describe('parseFiltro', () => {
     expect(parseFiltro(null)).toBe('todos');
     expect(parseFiltro('')).toBe('todos');
     expect(parseFiltro('casi_listos')).toBe('casi_listos');
+    expect(parseFiltro('pendientes')).toBe('pendientes');
     expect(parseFiltro('falta_multimedia')).toBe('falta_multimedia');
   });
   it('keeps the legacy faltan_fotos bookmark working as falta_multimedia', () => {

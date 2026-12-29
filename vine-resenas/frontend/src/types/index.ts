@@ -1,6 +1,6 @@
 export type Estado = 'pendiente' | 'listo' | 'en_espera' | 'resena_generada' | 'publicado';
 export type MediaType = 'photo' | 'video';
-export type UiFilter = 'todos' | 'falta_multimedia' | 'falta_feedback' | 'casi_listos' | 'listos' | 'resena_generada' | 'en_espera';
+export type UiFilter = 'todos' | 'pendientes' | 'falta_multimedia' | 'falta_feedback' | 'casi_listos' | 'listos' | 'resena_generada' | 'en_espera';
 
 export interface ProductSummary {
   asin: string;

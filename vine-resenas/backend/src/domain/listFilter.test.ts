@@ -72,6 +72,11 @@ describe('filterProducts', () => {
     expect(asins(filterProducts(all, { filter: 'casi_listos' }))).not.toContain('C');
     expect(asins(filterProducts(all, { filter: 'casi_listos' }))).not.toContain('F');
   });
+  it('pendientes: every pendiente product, whatever its feedback or media', () => {
+    expect(asins(filterProducts(all, { filter: 'pendientes' }))).toEqual(['A', 'B', 'G', 'H', 'I']);
+    expect(asins(filterProducts(all, { filter: 'pendientes', q: 'usb' }))).toEqual(['A']);
+    expect(countByFilter(all).pendientes).toBe(5);
+  });
   it('overlap: casi_listos with falta_feedback only when stars are missing; never with falta_multimedia', () => {
     const cl = asins(filterProducts(all, { filter: 'casi_listos' }));
     const ff = asins(filterProducts(all, { filter: 'falta_feedback' }));

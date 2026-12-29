@@ -429,11 +429,15 @@ describe('UI routes', () => {
   it('counts.filters matches each tab list; legacy faltan_fotos alias and new casi_listos work', async () => {
     repo.seed({ asin: 'GGGGGGGGGG', titulo: 'Otro' });
     const counts = (await app.inject({ url: `${UI}/counts` })).json();
-    for (const f of ['todos', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera']) {
+    for (const f of ['todos', 'pendientes', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera']) {
       const list = (await app.inject({ url: `${UI}/products?filter=${f}` })).json();
       expect(counts.filters[f]).toBe(list.length);
     }
     expect(counts.filters.todos).toBe(2);
+    repo.seed({ asin: 'HHHHHHHHHH', estado: 'listo' });
+    const pending = (await app.inject({ url: `${UI}/products?filter=pendientes` })).json();
+    expect(pending.map((p: { asin: string }) => p.asin).sort()).toEqual([ASIN, 'GGGGGGGGGG'].sort());
+    expect((await app.inject({ url: `${UI}/counts` })).json().filters.pendientes).toBe(2);
     const legacy = (await app.inject({ url: `${UI}/products?filter=faltan_fotos` })).json();
     const current = (await app.inject({ url: `${UI}/products?filter=falta_multimedia` })).json();
     expect(legacy).toEqual(current);

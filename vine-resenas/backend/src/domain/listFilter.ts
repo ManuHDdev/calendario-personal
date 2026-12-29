@@ -2,6 +2,7 @@ import type { ProductWithMedia } from './types';
 
 export const UI_FILTERS = [
   'todos',
+  'pendientes',
   'falta_multimedia',
   'falta_feedback',
   'casi_listos',
@@ -48,6 +49,8 @@ export function filterProducts(products: ProductWithMedia[], query: ListQuery): 
     }
     if (q && !p.asin.toLowerCase().includes(q) && !p.titulo.toLowerCase().includes(q)) return false;
     switch (query.filter ?? 'todos') {
+      case 'pendientes':
+        return p.estado === 'pendiente';
       case 'falta_multimedia':
         return !hasMedia(p);
       case 'falta_feedback':

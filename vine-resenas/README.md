@@ -87,7 +87,7 @@ Read: `admin`, `vine_admin`, `vine_invitado`. Write: `admin`, `vine_admin`.
 export UI=https://elbunkerdelingeniero.duckdns.org/vine-resenas/api/ui
 H="Authorization: Bearer $KEYCLOAK_ACCESS_TOKEN"
 
-curl -fsS -H "$H" "$UI/products?filter=faltan_fotos&q=cable"   # filter: todos|falta_multimedia|falta_feedback|casi_listos|listos|resena_generada|en_espera (faltan_fotos = legacy alias); estado=publicado shows published
+curl -fsS -H "$H" "$UI/products?filter=faltan_fotos&q=cable"   # filter: todos|pendientes|falta_multimedia|falta_feedback|casi_listos|listos|resena_generada|en_espera (faltan_fotos = legacy alias); estado=publicado shows published
 curl -fsS -H "$H" "$UI/counts"                                  # { pendiente, listo, en_espera, resena_generada, publicado, pendientes, total, filters:{<tab>:n} }; ?q= narrows filters
 curl -fsS -H "$H" "$UI/products/B0FQBYHJ17"
 curl -fsS -X PUT -H "$H" -H 'Content-Type: application/json' -d '{"feedback":"...","estrellas":4}' "$UI/products/B0FQBYHJ17"
@@ -110,6 +110,7 @@ Every tab shows its product count (`counts.filters`, computed with the same `fil
 | Tab (`?filtro=`) | Membership |
 | --- | --- |
 | Todos (`todos`) | every product except `publicado` and `en_espera` |
+| Pendientes (`pendientes`) | estado `pendiente`, whatever its feedback, stars or media |
 | Falta multimedia (`falta_multimedia`, alias `faltan_fotos`) | no media at all (no photo and no video) |
 | Falta feedback (`falta_feedback`) | empty feedback **or** no stars |
 | Con feedback y multimedia (`casi_listos`) | estado `pendiente`, non-empty feedback, at least one media item; stars not required |
@@ -117,7 +118,7 @@ Every tab shows its product count (`counts.filters`, computed with the same `fil
 | Reseña generada (`resena_generada`) | estado `resena_generada` |
 | En espera (`en_espera`) | estado `en_espera` |
 
-Overlap: `casi_listos` and `falta_multimedia` are disjoint; `casi_listos` and `falta_feedback` overlap only for products with feedback and media but no stars. Everything in a tab except En espera is also in Todos.
+Overlap: `pendientes` contains every `casi_listos` product and shares the pending ones with `falta_multimedia` and `falta_feedback`; `casi_listos` and `falta_multimedia` are disjoint; `casi_listos` and `falta_feedback` overlap only for products with feedback and media but no stars. Everything in a tab except En espera is also in Todos.
 
 ## Guest links (family feedback without an account)
 
