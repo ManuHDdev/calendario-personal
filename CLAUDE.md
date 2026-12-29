@@ -2533,11 +2533,65 @@ Frontend `:5197`, backend `:3020`, PostgreSQL `:5449`. `start-local.sh`/`start-l
 
 ---
 
+## Radioaficionado — tests para el examen español de radioaficionado (HAREC)
+
+### Ubicación
+Calendario/radioaficionado/ dentro del monorepo elbunkerdelingeniero.
+
+### Stack
+- Backend: Fastify + Node.js + TypeScript, validación con **Zod** (los mensajes se muestran tal cual en la UI), sin ORM
+- Frontend: React + Vite + TypeScript, tema claro/oscuro, launcher compartido; administración en un chunk aparte; gráfica en SVG propio, sin librerías
+- Base de datos: PostgreSQL 15, propia (`radioaficionado`): banco (`pregunta` → `opcion`), tests con copia de cada pregunta, progreso por usuario y pregunta, y reportes
+
+### Qué hace
+Cuatro modos: simulacro completo (2 partes), simulacro de una parte, práctica por temas y repaso de fallos. Reglas del examen real en `backend/src/domain/temario.ts`: 30 preguntas y 45 minutos por parte, 15 aciertos en **cada** parte, los fallos no restan. Aviso "Listo para pedir fecha" con 25 o más en ambas partes en los últimos 5 simulacros completos.
+
+### Roles
+- `admin` o `radioaficionado_admin` → tests + administración del banco; `radioaficionado_invitado` → tests con su propio progreso y reportar preguntas; `familia` e `invitado` sin acceso
+
+### Rutas (`/radioaficionado/api/*`)
+- `GET health` · `GET temas` (reglas y preguntas verificadas por tema) · `GET progreso`
+- `POST tests` `{modo: simulacro | parte | practica | repaso, parte?, temas?, numero?}` · `GET tests?pagina=` (historial) · `GET tests/activo` · `GET tests/:id`
+- `PUT tests/:id/preguntas/:n` `{opcionId | null}` · `POST tests/:id/partes/:parte/iniciar|entregar` · `POST tests/:id/terminar` · `POST preguntas/:id/reportes`
+- Solo administración: `GET admin/resumen` · `GET|POST admin/preguntas` · `GET|PUT admin/preguntas/:id` (`?forzar=1` guarda aunque haya una parecida) · `PATCH admin/preguntas/:id/estado` · `GET admin/reportes` · `POST admin/reportes/:id/resolver` · `GET admin/exportar?formato=json|csv` · `POST admin/importar/previa` · `POST admin/importar`
+
+### Reglas de negocio
+- **El servidor manda en el tiempo**: guarda la hora límite de cada parte; al vencer la entrega él (al consultarla y con un barrido cada 60 s). El frontend solo muestra la cuenta atrás desde `restanteMs` con `performance.now()` (cambiar la hora del dispositivo no le afecta) y la resincroniza al volver a la página y cada 60 s. Al llegar a 0 consulta el test, no lo entrega: solo el botón «Entregar» llama a `entregar`. Un único examen y una única práctica abiertos por usuario; crear otra práctica cierra la anterior.
+- **Sin práctica durante un examen**: con un simulacro abierto (también en el descanso) no se puede crear ni contestar una práctica o un repaso (409 `ExamenEnCurso`): su corrección inmediata revelaría respuestas del examen.
+- **La respuesta correcta nunca sale antes de corregir**, y se guarda por id de opción, nunca por posición. Las opciones se barajan salvo que se refieran a otras ("todas las anteriores", "A y B"; `domain/opciones.ts`).
+- **Copia inmutable**: cada test guarda enunciado, opciones, explicación y correcta. Editar o retirar una pregunta no cambia resultados antiguos.
+- **Selección** (`domain/seleccion.ts`, RNG inyectado): solo `verificada`, sin repetir, repartidas entre temas, primero no vistas y falladas. Si no hay suficientes, 422 `PreguntasInsuficientes` en vez de repetir.
+- **Porcentajes**: en los exámenes, los blancos de una parte empezada cuentan como fallo; las partes no empezadas y las preguntas de práctica sin contestar no cuentan.
+- **Repaso**: una pregunta fallada sale de la lista tras 3 aciertos seguidos. El progreso de un examen se aplica al terminarlo entero.
+- **Una pregunta solo pasa a `verificada`** con fuente, explicación, 4 opciones distintas y, en normativa, referencia al artículo. No inventar respuestas: en caso de duda, `dudosa` con nota.
+- **Duplicadas** (`domain/duplicadas.ts`): por trigramas, con números, signos y negaciones aparte; misma pregunta con otra respuesta = contradictoria, y solo se importa como `dudosa`.
+- **Banco inicial**: `backend/src/data/preguntas.json` se carga solo si la tabla `pregunta` está vacía (comprobado bajo un advisory lock); con una sola pregunta, sea cual sea su estado, no se toca nada. **Importar solo añade preguntas nuevas** (máx. 2.000 por archivo; las repetidas se omiten): para cambiar una existente hay que editarla en Administración.
+- **Respuestas en el frontend**: `lib/useGuardado.ts` las envía en segundo plano, reintenta, las conserva en `localStorage` y avisa; no se entrega a mano con respuestas pendientes.
+- Límite de importación de 20 MB alineado en `routes/admin.ts`, `frontend/nginx.conf` y `nginx/calendario.conf` (global).
+- Cualquier cambio de esquema va en `infra/init.sql` **y** en `backend/src/db/ensureSchema.ts` (un test los compara).
+
+### Tests
+`npm test` en `backend` y `frontend` (en CI; el de backend valida también el banco inicial). Opt-in con Postgres real: `cd radioaficionado/backend && npm run test:pg` (`embedded-postgres`, sin Docker). `npm run dev:fake` en ambos arranca la app en memoria, **sin autenticación** y con el banco real (solo escucha en 127.0.0.1); el rol se cambia con `localStorage.setItem('fakeRole', 'radioaficionado_invitado')`.
+
+### Variables de entorno del backend
+`RADIOAFICIONADO_DB_HOST`, `RADIOAFICIONADO_DB_NAME`, `RADIOAFICIONADO_DB_USER`, `RADIOAFICIONADO_DB_PASSWORD`, `RADIOAFICIONADO_DB_PORT`, `KEYCLOAK_CERTS_URL`, `CORS_ORIGIN`, `PORT` (default 3021). El `.env` de producción se crea a mano antes del primer despliegue (ver `DEPLOY_NOTES.md`). Respaldar el volumen `radioaficionado_pgdata`.
+
+### Puertos locales
+Frontend `:5198`, backend `:3021`, PostgreSQL `:5450`. `start-local.sh`/`start-local.ps1` lo arrancan.
+
+### Red Docker
+`calendario-net` (externa)
+
+### Imágenes Docker
+`ghcr.io/manuhddev/radioaficionado-backend:latest`, `ghcr.io/manuhddev/radioaficionado-frontend:latest`
+
+---
+
 ## Sistema de roles (OBLIGATORIO conocer)
 
-Los veintidós roles de realm en Keycloak son `admin`, `familia`, `invitado`, `paraisos_admin`, `mapacyd_admin`,
+Los veinticuatro roles de realm en Keycloak son `admin`, `familia`, `invitado`, `paraisos_admin`, `mapacyd_admin`,
 `mapacyd_invitado`, `reparto_admin`, `reparto_invitado`, `mensajeria_admin`, `mensajeria_invitado`,
-`tenis_admin`, `tenis_invitado`, `descargas_admin`, `descargas_invitado`, `viajes_admin`, `viajes_invitado`, `vine_admin`, `vine_invitado`, `manuales_admin`, `manuales_invitado`, `coches_admin`, `coches_invitado`. Cualquier código que filtre por rol DEBE usar
+`tenis_admin`, `tenis_invitado`, `descargas_admin`, `descargas_invitado`, `viajes_admin`, `viajes_invitado`, `vine_admin`, `vine_invitado`, `manuales_admin`, `manuales_invitado`, `coches_admin`, `coches_invitado`, `radioaficionado_admin`, `radioaficionado_invitado`. Cualquier código que filtre por rol DEBE usar
 exactamente estos nombres.
 
 | Rol                 | Acceso                                                       |
@@ -2564,6 +2618,8 @@ exactamente estos nombres.
 | manuales_invitado   | Lectura de los manuales en Manuales (sin editar, sin enlaces ni fuentes) |
 | coches_admin        | Gestión completa de coches, piezas y cambios en Coches (CRUD)    |
 | coches_invitado     | Consulta de coches, piezas e historial en Coches (solo lectura)  |
+| radioaficionado_admin | Tests y administración del banco de preguntas en Radioaficionado (CRUD, importar y exportar) |
+| radioaficionado_invitado | Tests con su propio progreso y reportar preguntas en Radioaficionado (sin administrar) |
 
 Locales tampoco añade rol: solo `admin`, como Gastos/Ofertas/Ruta/Pisos.
 
@@ -2578,6 +2634,8 @@ Vine Reseñas añade `vine_admin` (escritura) y `vine_invitado` (solo lectura). 
 Manuales añade `manuales_admin` (escritura) y `manuales_invitado` (solo lectura). `manuales_admin` se asigna a `propietario` por el script de realm; `manuales_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'manuales_admin', 'manuales_invitado']`. Quien no tiene cuenta solo ve un manual mediante un enlace público revocable (`/manuales/p/<token>`), sin Keycloak.
 
 Coches añade `coches_admin` (gestión completa) y `coches_invitado` (solo lectura). `coches_admin` se asigna a `propietario` por el script de realm; `coches_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'coches_admin', 'coches_invitado']`.
+
+Radioaficionado añade `radioaficionado_admin` (tests y administración del banco) y `radioaficionado_invitado` (tests con su propio progreso, sin administrar). `radioaficionado_admin` se asigna a `propietario` por el script de realm; `radioaficionado_invitado` se crea pero queda sin asignar (delegable desde Panel). `familia` e `invitado` no tienen acceso. En el AppLauncher la entrada es `roles: ['admin', 'radioaficionado_admin', 'radioaficionado_invitado']`.
 
 Ytdl y Paraísos no aparecen en esta tabla porque son públicas: no requieren
 ningún rol ni sesión iniciada, a diferencia del resto de subapps. Gastos, Panel,
@@ -2609,7 +2667,7 @@ fue el segundo y `mensajeria_invitado` el tercero. A diferencia de los roles
 los tres se crean en el realm pero quedan sin asignar, delegables manualmente
 desde Panel cuando haga falta.
 
-El usuario por defecto se llama `propietario` y tiene roles `admin`, `paraisos_admin`, `mapacyd_admin`, `reparto_admin`, `mensajeria_admin`, `tenis_admin`, `descargas_admin`, `viajes_admin`, `vine_admin`, `manuales_admin` y `coches_admin`.
+El usuario por defecto se llama `propietario` y tiene roles `admin`, `paraisos_admin`, `mapacyd_admin`, `reparto_admin`, `mensajeria_admin`, `tenis_admin`, `descargas_admin`, `viajes_admin`, `vine_admin`, `manuales_admin`, `coches_admin` y `radioaficionado_admin`.
 
 ## Keycloak — configuración y despliegue
 
@@ -2667,6 +2725,7 @@ su contenido tras aplicar las instrucciones (dejar el archivo vacío).
 | Simuladores        | :5194    | —       |
 | Manuales           | :5196    | :3019   |
 | Coches             | :5197    | :3020   |
+| Radioaficionado    | :5198    | :3021   |
 | Keycloak           | :8080    | —       |
 | PostgreSQL (cal)   | :5433    | —       |
 | PostgreSQL (mapacyd)| :5434   | —       |
@@ -2685,6 +2744,7 @@ su contenido tras aplicar las instrucciones (dejar el archivo vacío).
 | PostgreSQL (vine-resenas)| :5447 | —   |
 | PostgreSQL (manuales)| :5448  | —       |
 | PostgreSQL (coches)| :5449   | —       |
+| PostgreSQL (radioaficionado)| :5450 | — |
 
 ## Deuda técnica conocida
 

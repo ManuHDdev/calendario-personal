@@ -486,3 +486,53 @@ docker compose -f /home/manu/coches/docker-compose.prod.yml ps
 
 El bloque `location /coches/` de nginx lo publica `ci.yml` y la entrada del menú
 `launcher-ci.yml`, ambos en el mismo merge. Respaldar el volumen `coches_pgdata`.
+
+## `radioaficionado` — nueva subapp (tests para el examen de radioaficionado)
+
+Subapp nueva: backend Fastify + PostgreSQL + frontend estático. Contenedores `radioaficionado-db`,
+`radioaficionado-backend` (puerto 3021 solo dentro de `calendario-net`) y `radioaficionado-frontend`
+(imágenes `ghcr.io/manuhddev/radioaficionado-backend|frontend`). UI en `/radioaficionado/`.
+
+### 1. `/home/manu/radioaficionado/.env` en el VPS (ANTES del primer merge)
+
+El workflow solo copia `docker-compose.prod.yml` + `init.sql`; sin `.env` el
+`docker compose up` falla con "falta RADIOAFICIONADO_...".
+
+```bash
+mkdir -p /home/manu/radioaficionado
+cat > /home/manu/radioaficionado/.env <<EOF2
+RADIOAFICIONADO_DB_NAME=radioaficionado
+RADIOAFICIONADO_DB_USER=radioaficionado
+RADIOAFICIONADO_DB_PASSWORD=$(openssl rand -hex 24)
+EOF2
+chmod 600 /home/manu/radioaficionado/.env
+```
+
+No regenerar `RADIOAFICIONADO_DB_PASSWORD` si la base ya existe.
+
+### 2. Roles de Keycloak
+
+Ejecutar `bash scripts/keycloak-update-realm.sh` contra producción: crea `radioaficionado_admin` /
+`radioaficionado_invitado` y asigna `radioaficionado_admin` a `propietario`. Quien ya sea `admin` puede usar
+la app sin este paso.
+
+### 3. Desplegar (lo hace `radioaficionado-ci.yml` al mergear a `main`)
+
+Primera vez: los paquetes GHCR nuevos pueden nacer privados; si el `pull` falla con
+`denied`, darles acceso igual que al resto. Comprobación:
+
+```bash
+docker exec radioaficionado-backend node -e "require('http').get('http://localhost:3021/radioaficionado/api/health', r => console.log(r.statusCode))"
+docker compose -f /home/manu/radioaficionado/docker-compose.prod.yml ps
+```
+
+El bloque `location /radioaficionado/` de nginx lo publica `ci.yml` y la entrada del menú
+`launcher-ci.yml`, ambos en el mismo merge. Respaldar el volumen `radioaficionado_pgdata`.
+
+### 4. Banco de preguntas
+
+La primera vez que arranca, el backend carga `backend/src/data/preguntas.json` si la tabla
+`pregunta` está vacía. Después el banco vive en la base: un cambio del JSON **no** actualiza
+producción. Administración → Importar solo **añade** preguntas nuevas (hasta 2.000 por archivo);
+las que ya existen se cambian editándolas en Administración. Comprobar tras el despliegue que
+Administración → Resumen muestra las preguntas verificadas por tema.

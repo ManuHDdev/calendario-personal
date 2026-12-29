@@ -49,6 +49,9 @@
 #   coches backend        →  :3020
 #   coches frontend       →  :5197
 #   PostgreSQL          →  :5449   (coches)
+#   radioaficionado backend        →  :3021
+#   radioaficionado frontend       →  :5198
+#   PostgreSQL          →  :5450   (radioaficionado)
 #   launcher (menú apps)  →  :5195  (/launcher/, proxeado por cada frontend)
 # ─────────────────────────────────────────────────────────────────────────────
 $ErrorActionPreference = "Stop"
@@ -84,6 +87,7 @@ function Cleanup {
   warn "  cd vine-resenas\infra; docker compose -f docker-compose.local.yml down"
   warn "  cd manuales\infra; docker compose -f docker-compose.local.yml down"
   warn "  cd coches\infra; docker compose -f docker-compose.local.yml down"
+  warn "  cd radioaficionado\infra; docker compose -f docker-compose.local.yml down"
 }
 
 # Registrar cleanup al salir
@@ -182,6 +186,10 @@ docker compose -f docker-compose.local.yml up -d
 
 info "PostgreSQL (coches :5449)..."
 Set-Location (Join-Path $SCRIPT_DIR "coches\infra")
+docker compose -f docker-compose.local.yml up -d
+
+info "PostgreSQL (radioaficionado :5450)..."
+Set-Location (Join-Path $SCRIPT_DIR "radioaficionado\infra")
 docker compose -f docker-compose.local.yml up -d
 
 Set-Location $SCRIPT_DIR
@@ -366,6 +374,18 @@ do {
   Write-Host -NoNewline "."; Start-Sleep -Seconds 2
 } while ($true)
 Write-Host ""; info "  ✓ PostgreSQL (coches) listo."
+
+# ── 5o. Esperar a PostgreSQL (radioaficionado) ─────────────────────────
+info "PostgreSQL radioaficionado..."
+$retries = 30
+do {
+  $r = docker compose -f "$SCRIPT_DIR\radioaficionado\infra\docker-compose.local.yml" exec -T radioaficionado-db pg_isready -U radioaficionado -d radioaficionado 2>$null
+  if ($LASTEXITCODE -eq 0) { break }
+  $retries--
+  if ($retries -le 0) { err "PostgreSQL (radioaficionado) no arrancó." }
+  Write-Host -NoNewline "."; Start-Sleep -Seconds 2
+} while ($true)
+Write-Host ""; info "  ✓ PostgreSQL (radioaficionado) listo."
 
 # ── 6. Esperar a Keycloak ────────────────────────────────────────────────────
 info "Keycloak (puede tardar ~30s la primera vez)..."
@@ -586,6 +606,16 @@ StartBackground "coches-backend        :3020" "coches-backend.log" `
      KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs";
      CORS_ORIGIN="http://localhost:5197" }
 
+# Radioaficionado backend
+EnsureDeps (Join-Path $SCRIPT_DIR "radioaficionado\backend")
+StartBackground "radioaficionado-backend        :3021" "radioaficionado-backend.log" `
+  (Join-Path $SCRIPT_DIR "radioaficionado\backend") `
+  "npm run dev" `
+  @{ PORT="3021"; RADIOAFICIONADO_DB_HOST="localhost"; RADIOAFICIONADO_DB_PORT="5450";
+     RADIOAFICIONADO_DB_NAME="radioaficionado"; RADIOAFICIONADO_DB_USER="radioaficionado"; RADIOAFICIONADO_DB_PASSWORD="radioaficionado123";
+     KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs";
+     CORS_ORIGIN="http://localhost:5198" }
+
 # Calendario backend (Spring Boot) — solo si hay Maven; su ausencia no debe
 # tumbar las demás subapps Node.
 if ($HAS_MVN) {
@@ -669,6 +699,10 @@ StartBackground "manuales-frontend        :5196" "manuales-frontend.log" `
 EnsureDeps (Join-Path $SCRIPT_DIR "coches\frontend")
 StartBackground "coches-frontend        :5197" "coches-frontend.log" `
   (Join-Path $SCRIPT_DIR "coches\frontend") "npm run dev"
+
+EnsureDeps (Join-Path $SCRIPT_DIR "radioaficionado\frontend")
+StartBackground "radioaficionado-frontend        :5198" "radioaficionado-frontend.log" `
+  (Join-Path $SCRIPT_DIR "radioaficionado\frontend") "npm run dev"
 
 EnsureDeps (Join-Path $SCRIPT_DIR "simuladores\frontend")
 StartBackground "simuladores-frontend     :5194" "simuladores-frontend.log" `
@@ -779,6 +813,10 @@ Write-Host ""
 Write-Host "  Coches" -ForegroundColor Cyan
 Write-Host "    Frontend         ->  http://localhost:5197/coches/"
 Write-Host "    Backend health   ->  http://localhost:3020/coches/api/health"
+Write-Host ""
+Write-Host "  Radioaficionado" -ForegroundColor Cyan
+Write-Host "    Frontend         ->  http://localhost:5198/radioaficionado/"
+Write-Host "    Backend health   ->  http://localhost:3021/radioaficionado/api/health"
 Write-Host ""
 Write-Host "  Simuladores (sin backend, simulaciones en el navegador)" -ForegroundColor Cyan
 Write-Host "    Frontend         ->  http://localhost:5194/simuladores/"

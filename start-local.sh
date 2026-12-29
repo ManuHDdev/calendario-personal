@@ -50,6 +50,9 @@
 #   coches backend        →  :3020
 #   coches frontend       →  :5197
 #   PostgreSQL          →  :5449   (coches)
+#   radioaficionado backend        →  :3021
+#   radioaficionado frontend       →  :5198
+#   PostgreSQL          →  :5450   (radioaficionado)
 #   launcher (menú apps)  →  :5195  (/launcher/, proxeado por cada frontend)
 # ─────────────────────────────────────────────────────────────────────────────
 set -eo pipefail
@@ -100,6 +103,7 @@ cleanup() {
   warn "  cd vine-resenas/infra && docker compose -f docker-compose.local.yml down"
   warn "  cd manuales/infra && docker compose -f docker-compose.local.yml down"
   warn "  cd coches/infra && docker compose -f docker-compose.local.yml down"
+  warn "  cd radioaficionado/infra && docker compose -f docker-compose.local.yml down"
 }
 trap cleanup EXIT INT TERM
 
@@ -199,6 +203,8 @@ info "PostgreSQL (manuales :5448)..."
 
 info "PostgreSQL (coches :5449)..."
 (cd "$SCRIPT_DIR/coches/infra" && docker compose -f docker-compose.local.yml up -d)
+info "PostgreSQL (radioaficionado :5450)..."
+(cd "$SCRIPT_DIR/radioaficionado/infra" && docker compose -f docker-compose.local.yml up -d)
 
 # ── 4. Esperar servicios ──────────────────────────────────────────────────────
 header "Esperando servicios"
@@ -292,6 +298,12 @@ wait_for_container \
   "PostgreSQL coches" \
   "coches-db-local" \
   "docker exec coches-db-local pg_isready -U coches -d coches" \
+  30
+
+wait_for_container \
+  "PostgreSQL radioaficionado" \
+  "radioaficionado-db-local" \
+  "docker exec radioaficionado-db-local pg_isready -U radioaficionado -d radioaficionado" \
   30
 
 wait_for_container \
@@ -548,6 +560,18 @@ start_bg "coches-backend :3020" "coches-backend.log" "$SCRIPT_DIR/coches/backend
       CORS_ORIGIN="http://localhost:5197" \
   npm run dev
 
+ensure_deps "$SCRIPT_DIR/radioaficionado/backend"
+start_bg "radioaficionado-backend :3021" "radioaficionado-backend.log" "$SCRIPT_DIR/radioaficionado/backend" \
+  env PORT=3021 \
+      RADIOAFICIONADO_DB_HOST="localhost" \
+      RADIOAFICIONADO_DB_PORT="5450" \
+      RADIOAFICIONADO_DB_NAME="radioaficionado" \
+      RADIOAFICIONADO_DB_USER="radioaficionado" \
+      RADIOAFICIONADO_DB_PASSWORD="radioaficionado123" \
+      KEYCLOAK_CERTS_URL="http://localhost:8080/realms/calendario/protocol/openid-connect/certs" \
+      CORS_ORIGIN="http://localhost:5198" \
+  npm run dev
+
 start_bg "calendario-backend :8081" "calendario-backend.log" "$SCRIPT_DIR/backend" \
   mvn spring-boot:run -Dspring-boot.run.profiles=dev
 
@@ -624,6 +648,10 @@ start_bg "manuales-frontend :5196" "manuales-frontend.log" "$SCRIPT_DIR/manuales
 
 ensure_deps "$SCRIPT_DIR/coches/frontend"
 start_bg "coches-frontend :5197" "coches-frontend.log" "$SCRIPT_DIR/coches/frontend" \
+  npm run dev
+
+ensure_deps "$SCRIPT_DIR/radioaficionado/frontend"
+start_bg "radioaficionado-frontend :5198" "radioaficionado-frontend.log" "$SCRIPT_DIR/radioaficionado/frontend" \
   npm run dev
 
 ensure_deps "$SCRIPT_DIR/simuladores/frontend"
@@ -731,6 +759,10 @@ echo ""
 echo -e "  ${CYAN}Coches${NC}"
 echo -e "    Frontend         →  ${BOLD}http://localhost:5197/coches/${NC}"
 echo -e "    Backend health   →  http://localhost:3020/coches/api/health"
+echo ""
+echo -e "  ${CYAN}Radioaficionado${NC}"
+echo -e "    Frontend         →  ${BOLD}http://localhost:5198/radioaficionado/${NC}"
+echo -e "    Backend health   →  http://localhost:3021/radioaficionado/api/health"
 echo ""
 echo -e "  ${CYAN}Simuladores${NC} (sin backend, simulaciones en el navegador)"
 echo -e "    Frontend         →  ${BOLD}http://localhost:5194/simuladores/${NC}"

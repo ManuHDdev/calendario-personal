@@ -164,6 +164,20 @@
         "composite": false,
         "clientRole": false,
         "containerId": "calendario"
+      },
+      {
+        "name": "radioaficionado_admin",
+        "description": "Administrador de Radioaficionado — tests, banco de preguntas e importación",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
+      },
+      {
+        "name": "radioaficionado_invitado",
+        "description": "Invitado de Radioaficionado — tests con su propio progreso, sin administrar preguntas",
+        "composite": false,
+        "clientRole": false,
+        "containerId": "calendario"
       }
     ],
     "client": {
