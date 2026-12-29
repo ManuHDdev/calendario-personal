@@ -19,6 +19,8 @@ import type { Estado, Product } from './types';
  * - `publicado` is reached ONLY from `listo` or `resena_generada` via the publicado
  *   endpoint. It can be reopened if marked by mistake: to `resena_generada` (a review
  *   exists) or to `listo` (published by hand, no review was ever stored).
+ * - `publicado -> pendiente` is deliberately NOT in this table: it only happens through
+ *   the dedicated reopen action (`assertCanReopen`), so PUT estado cannot do it.
  */
 const ALLOWED: Record<Estado, readonly Estado[]> = {
   pendiente: ['listo', 'en_espera'],
@@ -53,6 +55,16 @@ export function assertTransition(
   }
   if (to === 'listo' && product.estado !== 'listo' && !isReadyForReview(product)) {
     throw new HttpError(409, 'ProductIncomplete', 'Feedback and stars are required before marking as listo');
+  }
+}
+
+/**
+ * The reopen action (`POST .../reabrir`) takes a product marked as published by mistake back to
+ * `pendiente`. It only applies to `publicado`; unlike `canTransition`, same-state is not a no-op.
+ */
+export function assertCanReopen(product: Pick<Product, 'estado'>): void {
+  if (product.estado !== 'publicado') {
+    throw new HttpError(409, 'InvalidTransition', `Cannot reopen from ${product.estado}; product is not publicado`);
   }
 }
 

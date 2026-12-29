@@ -1,6 +1,6 @@
 import { HttpError } from '../errors';
 import type { ProductRepository } from '../db/repository';
-import { assertCanStoreReview, assertTransition, resumeTarget } from '../domain/state';
+import { assertCanReopen, assertCanStoreReview, assertTransition, resumeTarget } from '../domain/state';
 import type { Estado, Product, ProductPatch, ProductWithMedia } from '../domain/types';
 
 export async function requireProduct(repo: ProductRepository, asin: string): Promise<ProductWithMedia> {
@@ -33,6 +33,18 @@ export async function resumeFromEspera(repo: ProductRepository, asin: string): P
     throw new HttpError(409, 'InvalidTransition', `Cannot resume from ${current.estado}; product is not en_espera`);
   }
   return changeEstado(repo, asin, resumeTarget(current));
+}
+
+/**
+ * Undo of an accidental "publicado": back to `pendiente`. Only the state changes; feedback, stars,
+ * media, guest feedback and the stored review texts are all kept.
+ */
+export async function reopenPublished(repo: ProductRepository, asin: string): Promise<Product> {
+  const current = await requireProduct(repo, asin);
+  assertCanReopen(current);
+  const updated = await repo.setEstado(asin, 'pendiente');
+  if (!updated) throw new HttpError(404, 'NotFound', `Product ${asin} not found`);
+  return updated;
 }
 
 export interface ProductSeed {
