@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import AsinLink from '../components/AsinLink';
+import ConfirmPublishDialog from '../components/ConfirmPublishDialog';
 import CopyField from '../components/CopyField';
 import GuestLinks from '../components/GuestLinks';
 import MediaGallery from '../components/MediaGallery';
@@ -32,6 +33,8 @@ export function DetailBody({ product, canWrite, reload }: BodyProps) {
   const [showDesc, setShowDesc] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // The publish button that opened the confirmation dialog; null while it is closed.
+  const [publishTrigger, setPublishTrigger] = useState<HTMLButtonElement | null>(null);
 
   const { status, flush } = useAutosave(
     { feedback, estrellas },
@@ -55,8 +58,9 @@ export function DetailBody({ product, canWrite, reload }: BodyProps) {
 
   const { estado } = product;
   const hasReview = Boolean(product.resena_producto || product.resena_resumida || product.resena_extendida);
-  // A product published by hand straight from listo has no generated review: do not show empty copy fields.
-  const showReview = estado === 'resena_generada' || (estado === 'publicado' && hasReview);
+  // Stored texts stay visible in any state (e.g. a reopened product); never show empty copy fields
+  // for a product that has no generated review.
+  const showReview = estado === 'resena_generada' || hasReview;
 
   return (
     <>
@@ -134,7 +138,7 @@ export function DetailBody({ product, canWrite, reload }: BodyProps) {
             </button>
           )}
           {estado === 'listo' && (
-            <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void act(() => markPublicado(product.asin))}>
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={(e) => setPublishTrigger(e.currentTarget)}>
               Marcar como publicado
             </button>
           )}
@@ -152,10 +156,21 @@ export function DetailBody({ product, canWrite, reload }: BodyProps) {
       )}
       {canWrite && estado === 'resena_generada' && (
         <div className="action-bar">
-          <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={() => void act(() => markPublicado(product.asin))}>
+          <button type="button" className="btn btn--primary btn--block" disabled={busy} onClick={(e) => setPublishTrigger(e.currentTarget)}>
             Marcar como publicado
           </button>
         </div>
+      )}
+      {publishTrigger && (
+        <ConfirmPublishDialog
+          titulo={product.titulo || product.asin}
+          trigger={publishTrigger}
+          onCancel={() => setPublishTrigger(null)}
+          onConfirm={async () => {
+            await act(() => markPublicado(product.asin));
+            setPublishTrigger(null);
+          }}
+        />
       )}
     </>
   );
