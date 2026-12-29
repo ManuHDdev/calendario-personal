@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import AppHeader from '../components/AppHeader';
 import ProductCard from '../components/ProductCard';
-import { FILTER_CHIPS, EMPTY_BY_FILTER, buildListQuery } from '../lib/filters';
-import { FILTRO_PARAM, SEARCH_PARAM, parseFiltro, takeScroll, withFiltro } from '../lib/listState';
+import { CONTENIDO_CHIPS, ESTADO_CHIPS, buildListQuery, emptyMessage } from '../lib/filters';
+import { LEGACY_PARAM, SEARCH_PARAM, parseSelection, takeScroll, withSelection } from '../lib/listState';
 import { getCounts, getProducts } from '../services/api';
-import type { Counts, ProductSummary, UiFilter } from '../types';
+import type { Counts, ProductSummary, Selection } from '../types';
 
 /**
- * The active tab and the search live in the URL (`/?filtro=listos&q=cable`), so Back/Forward restore them,
- * a link can be shared, and the detail page can return to exactly this view.
+ * Both filter rows and the search live in the URL (`/?estado=listo&contenido=sin_multimedia&q=cable`), so
+ * Back/Forward restore them, a link can be shared, and the detail page can return to exactly this view.
  */
-export default function ListPage({ archive = false }: { archive?: boolean }) {
+export default function ListPage() {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
-  const filter: UiFilter = parseFiltro(params.get(FILTRO_PARAM));
+  const selection = parseSelection(params);
+  const { estado, contenido } = selection;
   const q = params.get(SEARCH_PARAM) ?? '';
 
   const [search, setSearch] = useState(q);
@@ -22,6 +23,12 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
   const [counts, setCounts] = useState<Counts | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scrollRestored = useRef(false);
+
+  // Old `?filtro=` bookmarks are rewritten in place to the current parameters.
+  useEffect(() => {
+    if (!params.has(LEGACY_PARAM)) return;
+    setParams(withSelection(params, parseSelection(params)), { replace: true });
+  }, [params, setParams]);
 
   // URL -> input (Back/Forward changes q from outside).
   useEffect(() => {
@@ -48,25 +55,24 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    getProducts(buildListQuery({ filter, q, archive }))
+    getProducts(buildListQuery({ estado, contenido }, q))
       .then((p) => !cancelled && setProducts(p))
       .catch((e: Error) => !cancelled && setError(e.message));
     return () => {
       cancelled = true;
     };
-  }, [filter, q, archive]);
+  }, [estado, contenido, q]);
 
   useEffect(() => {
-    if (archive) return;
-    // Same search as the list, so each tab's number equals the cards shown under it.
+    // Same search and selection as the list, so each chip's number equals the cards shown when it is picked.
     let cancelled = false;
-    getCounts(q)
+    getCounts(buildListQuery({ estado, contenido }, q))
       .then((c) => !cancelled && setCounts(c))
       .catch(() => !cancelled && setCounts(null));
     return () => {
       cancelled = true;
     };
-  }, [archive, q]);
+  }, [estado, contenido, q]);
 
   // Coming back from a detail page: put the scroll where it was, once the cards exist.
   useEffect(() => {
@@ -76,20 +82,33 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
     if (y !== null) requestAnimationFrame(() => window.scrollTo(0, y));
   }, [products, location.pathname, location.search]);
 
-  const chipLabel = (value: UiFilter, label: string) =>
-    counts?.filters ? `${label} (${counts.filters[value]})` : label;
+  const chipRow = <T extends string>(
+    name: string,
+    className: string,
+    chips: { value: T; label: string }[],
+    selected: T,
+    totals: Record<T, number> | undefined,
+    pick: (value: T) => Selection,
+  ) => (
+    <div className={`chips ${className}`} role="group" aria-label={name}>
+      {chips.map((c) => (
+        <button
+          key={c.value}
+          type="button"
+          aria-pressed={selected === c.value}
+          className={`chip${selected === c.value ? ' chip--on' : ''}`}
+          onClick={() => setParams(withSelection(params, pick(c.value)))}
+        >
+          {totals ? `${c.label} (${totals[c.value]})` : c.label}
+        </button>
+      ))}
+    </div>
+  );
 
   return (
     <div className="page">
-      <AppHeader title={archive ? 'Publicados' : 'Vine Reseñas'} backTo={archive ? '/' : undefined} />
+      <AppHeader title="Vine Reseñas" />
       <main className="content">
-        {!archive && (
-          <div className="summary">
-            <Link to="/publicados" className="link">
-              Publicados{counts ? ` (${counts.publicado})` : ''}
-            </Link>
-          </div>
-        )}
         <input
           type="search"
           className="input"
@@ -98,25 +117,17 @@ export default function ListPage({ archive = false }: { archive?: boolean }) {
           onChange={(e) => setSearch(e.target.value)}
           aria-label="Buscar"
         />
-        {!archive && (
-          <div className="chips" role="tablist" aria-label="Filtros">
-            {FILTER_CHIPS.map((c) => (
-              <button
-                key={c.value}
-                type="button"
-                role="tab"
-                aria-selected={filter === c.value}
-                className={`chip${filter === c.value ? ' chip--on' : ''}`}
-                onClick={() => setParams(withFiltro(params, c.value))}
-              >
-                {chipLabel(c.value, c.label)}
-              </button>
-            ))}
-          </div>
-        )}
+        {chipRow('Estado', 'chips--estado', ESTADO_CHIPS, estado, counts?.chips?.estado, (value) => ({
+          ...selection,
+          estado: value,
+        }))}
+        {chipRow('Contenido', 'chips--contenido', CONTENIDO_CHIPS, contenido, counts?.chips?.contenido, (value) => ({
+          ...selection,
+          contenido: value,
+        }))}
         {error && <p className="error">{error}</p>}
         {products === null && !error && <p className="muted">Cargando…</p>}
-        {products?.length === 0 && <p className="muted">{(!q && EMPTY_BY_FILTER[filter]) || 'No hay productos.'}</p>}
+        {products?.length === 0 && <p className="muted">{emptyMessage(selection, q)}</p>}
         <div className="cards">
           {products?.map((p) => <ProductCard key={p.asin} product={p} />)}
         </div>

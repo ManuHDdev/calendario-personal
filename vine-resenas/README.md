@@ -18,7 +18,7 @@ and a state, plus an API so Claude can read and write everything.
 | `resena_generada` | Only via `PUT /v1/products/:asin/resena` (also allowed again from `resena_generada` to rewrite). `PUT /v1/products/:asin {estado:"resena_generada"}` is rejected with 409, except to reopen a `publicado` product. |
 | `publicado` | `POST .../publicado` (UI or API), and only from `listo` or `resena_generada` (409 from `pendiente`/`en_espera`). `PUT /v1/products/:asin {estado:"publicado"}` is rejected with 409. A published product can only be reopened to `resena_generada` or `listo` (use `listo` when it was published by hand and has no stored review), or to `pendiente` with `reabrir`. The web UI asks for confirmation before publishing. |
 | `pendiente` (reopen) | `POST /v1/products/:asin/reabrir` (API only): undoes an accidental publish, only from `publicado` (409 otherwise). Nothing is cleared: feedback, stars, media, guest feedback and stored review texts stay (the UI keeps showing the review). Unexpired guest links work again. `PUT {estado:"pendiente"}` still rejects a `publicado` product. |
-| `en_espera` | Stand-by for products that already have feedback/media/stars but are not ready: UI button "Poner en espera" / `POST /ui/products/:asin/espera` / `PUT /v1/products/:asin {estado:"en_espera"}`. Allowed only from `pendiente` and `listo`. Nothing is cleared. Leaving: UI "Sacar de espera" / `POST /ui/products/:asin/reanudar` goes to `listo` when feedback and stars are present, else `pendiente`; via `PUT` it may go to `pendiente` or `listo` (listo keeps the usual 409 `ProductIncomplete` rule). Excluded from every other list view; the Monday sync never touches it (sync only inserts unknown ASINs). |
+| `en_espera` | Stand-by for products that already have feedback/media/stars but are not ready: UI button "Poner en espera" / `POST /ui/products/:asin/espera` / `PUT /v1/products/:asin {estado:"en_espera"}`. Allowed only from `pendiente` and `listo`. Nothing is cleared. Leaving: UI "Sacar de espera" / `POST /ui/products/:asin/reanudar` goes to `listo` when feedback and stars are present, else `pendiente`; via `PUT` it may go to `pendiente` or `listo` (listo keeps the usual 409 `ProductIncomplete` rule). Listed only under the En espera state chip; the Monday sync never touches it (sync only inserts unknown ASINs). |
 
 `PUT /v1/products/:asin` can set `estado` only among `pendiente`, `listo` and `en_espera`.
 
@@ -87,8 +87,8 @@ Read: `admin`, `vine_admin`, `vine_invitado`. Write: `admin`, `vine_admin`.
 export UI=https://elbunkerdelingeniero.duckdns.org/vine-resenas/api/ui
 H="Authorization: Bearer $KEYCLOAK_ACCESS_TOKEN"
 
-curl -fsS -H "$H" "$UI/products?filter=faltan_fotos&q=cable"   # filter: todos|pendientes|falta_multimedia|falta_feedback|casi_listos|listos|resena_generada|en_espera (faltan_fotos = legacy alias); estado=publicado shows published
-curl -fsS -H "$H" "$UI/counts"                                  # { pendiente, listo, en_espera, resena_generada, publicado, pendientes, total, filters:{<tab>:n} }; ?q= narrows filters
+curl -fsS -H "$H" "$UI/products?estado=listo&contenido=sin_multimedia&q=cable"   # estado: activos (default)|pendiente|listo|resena_generada|en_espera|publicado; contenido: cualquiera (default)|sin_multimedia|sin_feedback|completo
+curl -fsS -H "$H" "$UI/counts?estado=listo"   # { pendiente, listo, en_espera, resena_generada, publicado, pendientes, total, chips:{estado:{<value>:n},contenido:{<value>:n}} }; same parameters as the list
 curl -fsS -H "$H" "$UI/products/B0FQBYHJ17"
 curl -fsS -X PUT -H "$H" -H 'Content-Type: application/json' -d '{"feedback":"...","estrellas":4}' "$UI/products/B0FQBYHJ17"
 curl -fsS -X POST -H "$H" -F files=@a.jpg -F files=@b.png -F files=@clip.mp4 "$UI/products/B0FQBYHJ17/media"
@@ -103,22 +103,38 @@ curl -fsS -X POST -H "$H" "$UI/products/B0FQBYHJ17/reanudar"    # out of stand-b
 The upload response is `{ uploaded: [...], replaced: [filenames], rejected: [{filename,error,message,status}] }`
 (201 if at least one file was stored, otherwise the status of the first rejection).
 
-### List tabs
+### List filters
 
-Every tab shows its product count (`counts.filters`, computed with the same `filterProducts` as the list, so the number equals the cards shown; the search text narrows both). Published products and `en_espera` never appear outside the Publicados archive / En espera tab. "Multimedia" means photos **or** video.
+Two rows of chips plus the search box (title or ASIN). One chip is selected per row, and the two rows and the search combine in every state, including Publicado and En espera. Every chip shows a count (`counts.chips`), computed with the same `filterProducts` as the list, given the search text and the other row's selection, so the number equals the cards shown when the chip is picked. "Multimedia" means photos **or** video.
 
-| Tab (`?filtro=`) | Membership |
+| Row "Estado" (`?estado=`) | Membership |
 | --- | --- |
-| Todos (`todos`) | every product except `publicado` and `en_espera` |
-| Pendientes (`pendientes`) | estado `pendiente`, whatever its feedback, stars or media |
-| Falta multimedia (`falta_multimedia`, alias `faltan_fotos`) | no media at all (no photo and no video) |
-| Falta feedback (`falta_feedback`) | empty feedback **or** no stars |
-| Con feedback y multimedia (`casi_listos`) | estado `pendiente`, non-empty feedback, at least one media item; stars not required |
-| Listos (`listos`) | estado `listo` |
+| Activos (`activos`, default) | every product except `publicado` and `en_espera` |
+| Pendiente (`pendiente`) | estado `pendiente` |
+| Listo (`listo`) | estado `listo` |
 | Reseña generada (`resena_generada`) | estado `resena_generada` |
 | En espera (`en_espera`) | estado `en_espera` |
+| Publicado (`publicado`) | estado `publicado` |
 
-Overlap: `pendientes` contains every `casi_listos` product and shares the pending ones with `falta_multimedia` and `falta_feedback`; `casi_listos` and `falta_multimedia` are disjoint; `casi_listos` and `falta_feedback` overlap only for products with feedback and media but no stars. Everything in a tab except En espera is also in Todos.
+| Row "Contenido" (`?contenido=`) | Membership |
+| --- | --- |
+| Cualquiera (`cualquiera`, default) | no restriction |
+| Sin multimedia (`sin_multimedia`) | no photo and no video |
+| Sin feedback o estrellas (`sin_feedback`) | empty feedback **or** no stars |
+| Completo (`completo`) | non-empty feedback **and** stars **and** at least one media item |
+
+Each combination has its own URL (`/vine-resenas/?estado=pendiente&contenido=completo&q=cable`; defaults are omitted) and the API takes the same parameters. Old bookmarks keep working: `/vine-resenas/publicados` redirects to `?estado=publicado`, and `?filtro=` is rewritten as below (`/ui` also still accepts these values as `?filter=`).
+
+| Old value | New combination |
+| --- | --- |
+| `todos` | default |
+| `pendientes` | `estado=pendiente` |
+| `falta_multimedia`, `faltan_fotos` | `contenido=sin_multimedia` |
+| `falta_feedback` | `contenido=sin_feedback` |
+| `casi_listos` | `estado=pendiente&contenido=completo` (now also requires stars) |
+| `listos` | `estado=listo` |
+| `resena_generada` | `estado=resena_generada` |
+| `en_espera` | `estado=en_espera` |
 
 ## Guest links (family feedback without an account)
 

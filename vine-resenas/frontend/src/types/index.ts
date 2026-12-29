@@ -1,6 +1,13 @@
 export type Estado = 'pendiente' | 'listo' | 'en_espera' | 'resena_generada' | 'publicado';
 export type MediaType = 'photo' | 'video';
-export type UiFilter = 'todos' | 'pendientes' | 'falta_multimedia' | 'falta_feedback' | 'casi_listos' | 'listos' | 'resena_generada' | 'en_espera';
+export type EstadoFilter = 'activos' | 'pendiente' | 'listo' | 'resena_generada' | 'en_espera' | 'publicado';
+export type ContenidoFilter = 'cualquiera' | 'sin_multimedia' | 'sin_feedback' | 'completo';
+
+/** The selected chip of each filter row of the product list. */
+export interface Selection {
+  estado: EstadoFilter;
+  contenido: ContenidoFilter;
+}
 
 export interface ProductSummary {
   asin: string;
@@ -48,8 +55,11 @@ export interface Counts {
   publicado: number;
   pendientes: number;
   total: number;
-  /** Products per list tab, computed server-side with the list's own filter (honors ?q=). */
-  filters: Record<UiFilter, number>;
+  /** Products per chip, computed server-side with the list's own filter (honors the search and the other row). */
+  chips: {
+    estado: Record<EstadoFilter, number>;
+    contenido: Record<ContenidoFilter, number>;
+  };
 }
 
 export interface UploadResult {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { countByFilter, filterProducts, normalizeFilter } from './listFilter';
+import { CONTENIDO_FILTERS, ESTADO_FILTERS, countChips, filterProducts, resolveListQuery } from './listFilter';
 import type { ProductWithMedia } from './types';
 
 function p(over: Partial<ProductWithMedia> & { asin: string }): ProductWithMedia {
@@ -30,72 +30,88 @@ const data = [
 ];
 const asins = (r: ProductWithMedia[]) => r.map((x) => x.asin[0]);
 
-describe('filterProducts', () => {
-  it('excludes publicado by default', () => {
+const video = { id: 2, asin: 'X', filename: 'v.mp4', type: 'video' as const, size: 1, created_at: '' };
+const all = [
+  ...data,
+  p({ asin: 'GGGGGGGGGG', titulo: 'Solo video', media: [video], feedback: 'ok' }), // video, feedback, no stars
+  p({ asin: 'HHHHHHHHHH', titulo: 'Sin multimedia', feedback: 'ok', estrellas: 4 }),
+  p({ asin: 'IIIIIIIIII', titulo: 'Sin feedback', media: [photo] }),
+  p({ asin: 'JJJJJJJJJJ', titulo: 'Blanco', media: [photo], feedback: '   ', estrellas: 5 }),
+];
+
+describe('filterProducts: estado', () => {
+  it('defaults to activos: everything except publicado and en_espera', () => {
     expect(asins(filterProducts(data, {}))).toEqual(['A', 'B', 'C', 'D']);
+    expect(asins(filterProducts(data, { estado: 'activos' }))).toEqual(['A', 'B', 'C', 'D']);
   });
-  it('returns only publicado when asked', () => {
+  it('selects exactly one state otherwise', () => {
+    expect(asins(filterProducts(data, { estado: 'pendiente' }))).toEqual(['A', 'B']);
+    expect(asins(filterProducts(data, { estado: 'listo' }))).toEqual(['C']);
+    expect(asins(filterProducts(data, { estado: 'resena_generada' }))).toEqual(['D']);
     expect(asins(filterProducts(data, { estado: 'publicado' }))).toEqual(['E']);
+    expect(asins(filterProducts(data, { estado: 'en_espera' }))).toEqual(['F']);
   });
-  it('keeps en_espera out of every other view and shows it only under its own filter', () => {
-    expect(asins(filterProducts(data, {}))).not.toContain('F');
-    expect(asins(filterProducts(data, { filter: 'falta_feedback' }))).not.toContain('F');
-    expect(asins(filterProducts(data, { estado: 'publicado' }))).toEqual(['E']);
-    expect(asins(filterProducts(data, { filter: 'en_espera' }))).toEqual(['F']);
-    expect(asins(filterProducts(data, { filter: 'en_espera', q: 'nada' }))).toEqual([]);
-  });
-  it('searches title and ASIN case-insensitively', () => {
-    expect(asins(filterProducts(data, { q: 'usb' }))).toEqual(['A']);
-    expect(asins(filterProducts(data, { q: 'bbbb' }))).toEqual(['B']);
-  });
-  it('filters missing multimedia / missing feedback / listos / resena_generada', () => {
-    expect(asins(filterProducts(data, { filter: 'falta_multimedia' }))).toEqual(['B']);
-    expect(asins(filterProducts(data, { filter: 'falta_feedback' }))).toEqual(['B']);
-    expect(asins(filterProducts(data, { filter: 'listos' }))).toEqual(['C']);
-    expect(asins(filterProducts(data, { filter: 'resena_generada' }))).toEqual(['D']);
-  });
+});
 
-  const video = { id: 2, asin: 'X', filename: 'v.mp4', type: 'video' as const, size: 1, created_at: '' };
-  const extra = [
-    p({ asin: 'GGGGGGGGGG', titulo: 'Solo video', media: [video], feedback: 'ok' }), // video, feedback, no stars
-    p({ asin: 'HHHHHHHHHH', titulo: 'Sin multimedia', feedback: 'ok', estrellas: 4 }),
-    p({ asin: 'IIIIIIIIII', titulo: 'Sin feedback', media: [photo] }),
-  ];
-  const all = [...data, ...extra];
+describe('filterProducts: contenido', () => {
+  it('sin_multimedia: neither photos nor video', () => {
+    expect(asins(filterProducts(all, { contenido: 'sin_multimedia' }))).toEqual(['B', 'H']);
+  });
+  it('sin_feedback: blank feedback or no stars', () => {
+    expect(asins(filterProducts(all, { contenido: 'sin_feedback' }))).toEqual(['B', 'G', 'I', 'J']);
+  });
+  it('completo: feedback, stars and at least one media item', () => {
+    expect(asins(filterProducts(all, { contenido: 'completo' }))).toEqual(['A', 'C', 'D']);
+    expect(asins(filterProducts(all, { estado: 'pendiente', contenido: 'completo' }))).toEqual(['A']);
+  });
+});
 
-  it('a video alone counts as multimedia', () => {
-    expect(asins(filterProducts(all, { filter: 'falta_multimedia' }))).toEqual(['B', 'H']);
+describe('filterProducts: combinations', () => {
+  it('crosses contenido with publicado and en_espera too', () => {
+    expect(asins(filterProducts(all, { estado: 'publicado', contenido: 'sin_multimedia' }))).toEqual(['E']);
+    expect(asins(filterProducts(all, { estado: 'publicado', contenido: 'completo' }))).toEqual([]);
+    expect(asins(filterProducts(all, { estado: 'en_espera', contenido: 'completo' }))).toEqual(['F']);
   });
-  it('casi_listos: pendiente with feedback and any media, stars not required', () => {
-    expect(asins(filterProducts(all, { filter: 'casi_listos' }))).toEqual(['A', 'G']);
-    // excluded: listo / resena_generada / en_espera / publicado even when complete
-    expect(asins(filterProducts(all, { filter: 'casi_listos' }))).not.toContain('C');
-    expect(asins(filterProducts(all, { filter: 'casi_listos' }))).not.toContain('F');
+  it('searches title and ASIN case-insensitively within the combination', () => {
+    expect(asins(filterProducts(all, { q: 'usb' }))).toEqual(['A']);
+    expect(asins(filterProducts(all, { q: 'bbbb' }))).toEqual(['B']);
+    expect(asins(filterProducts(all, { q: 'sin', contenido: 'sin_multimedia' }))).toEqual(['H']);
+    expect(asins(filterProducts(all, { q: 'viejo' }))).toEqual([]);
+    expect(asins(filterProducts(all, { q: 'viejo', estado: 'publicado' }))).toEqual(['E']);
   });
-  it('pendientes: every pendiente product, whatever its feedback or media', () => {
-    expect(asins(filterProducts(all, { filter: 'pendientes' }))).toEqual(['A', 'B', 'G', 'H', 'I']);
-    expect(asins(filterProducts(all, { filter: 'pendientes', q: 'usb' }))).toEqual(['A']);
-    expect(countByFilter(all).pendientes).toBe(5);
-  });
-  it('overlap: casi_listos with falta_feedback only when stars are missing; never with falta_multimedia', () => {
-    const cl = asins(filterProducts(all, { filter: 'casi_listos' }));
-    const ff = asins(filterProducts(all, { filter: 'falta_feedback' }));
-    const fm = asins(filterProducts(all, { filter: 'falta_multimedia' }));
-    expect(cl.filter((a) => ff.includes(a))).toEqual(['G']);
-    expect(cl.filter((a) => fm.includes(a))).toEqual([]);
-  });
-  it('countByFilter equals the length of every tab, with and without search', () => {
+});
+
+describe('countChips', () => {
+  it('every chip number equals its list, given the search and the other row', () => {
     for (const q of [undefined, 'o']) {
-      const counts = countByFilter(all, q);
-      for (const [filter, n] of Object.entries(counts)) {
-        expect(n).toBe(filterProducts(all, { filter: filter as never, q }).length);
+      for (const estado of ESTADO_FILTERS) {
+        for (const contenido of CONTENIDO_FILTERS) {
+          const counts = countChips(all, { q, estado, contenido });
+          for (const e of ESTADO_FILTERS) {
+            expect(counts.estado[e]).toBe(filterProducts(all, { q, estado: e, contenido }).length);
+          }
+          for (const c of CONTENIDO_FILTERS) {
+            expect(counts.contenido[c]).toBe(filterProducts(all, { q, estado, contenido: c }).length);
+          }
+        }
       }
     }
-    expect(countByFilter(all).todos).toBe(7);
-    expect(countByFilter(all).en_espera).toBe(1);
   });
-  it('the legacy faltan_fotos value is an alias of falta_multimedia', () => {
-    expect(normalizeFilter('faltan_fotos')).toBe('falta_multimedia');
-    expect(normalizeFilter('listos')).toBe('listos');
+  it('counts activos with no selection', () => {
+    expect(countChips(all).estado).toEqual({
+      activos: 8, pendiente: 6, listo: 1, resena_generada: 1, en_espera: 1, publicado: 1,
+    });
+    expect(countChips(all).contenido).toEqual({ cualquiera: 8, sin_multimedia: 2, sin_feedback: 4, completo: 3 });
+  });
+});
+
+describe('resolveListQuery', () => {
+  it('maps every legacy filter to a combination', () => {
+    expect(resolveListQuery({ filter: 'casi_listos', q: 'x' })).toEqual({ q: 'x', estado: 'pendiente', contenido: 'completo' });
+    expect(resolveListQuery({ filter: 'faltan_fotos' })).toEqual({ contenido: 'sin_multimedia' });
+    expect(resolveListQuery({ filter: 'todos' })).toEqual({});
+  });
+  it('lets explicit estado and contenido win over the legacy filter', () => {
+    expect(resolveListQuery({ filter: 'listos', estado: 'publicado' })).toEqual({ estado: 'publicado' });
   });
 });

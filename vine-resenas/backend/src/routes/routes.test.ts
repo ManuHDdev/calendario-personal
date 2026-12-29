@@ -426,23 +426,57 @@ describe('UI routes', () => {
     expect((await app.inject({ url: `${UI}/counts` })).json()).toMatchObject({ pendientes: 1, publicado: 1, total: 2 });
   });
 
-  it('counts.filters matches each tab list; legacy faltan_fotos alias and new casi_listos work', async () => {
+  it('combines estado, contenido and search, and every chip count matches its list', async () => {
     repo.seed({ asin: 'GGGGGGGGGG', titulo: 'Otro' });
-    const counts = (await app.inject({ url: `${UI}/counts` })).json();
-    for (const f of ['todos', 'pendientes', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera']) {
-      const list = (await app.inject({ url: `${UI}/products?filter=${f}` })).json();
-      expect(counts.filters[f]).toBe(list.length);
+    repo.seed({ asin: 'HHHHHHHHHH', titulo: 'Otro listo', estado: 'listo', feedback: 'ok', estrellas: 4 });
+    repo.seed({ asin: 'IIIIIIIIII', titulo: 'Otro publicado', estado: 'publicado' });
+    repo.seed({ asin: 'JJJJJJJJJJ', titulo: 'Parado', estado: 'en_espera' });
+    const list = async (query: string) =>
+      (await app.inject({ url: `${UI}/products?${query}` })).json().map((p: { asin: string }) => p.asin).sort();
+
+    expect(await list('estado=listo&contenido=sin_multimedia')).toEqual(['HHHHHHHHHH']);
+    expect(await list('estado=publicado&contenido=sin_multimedia&q=otro')).toEqual(['IIIIIIIIII']);
+    expect(await list('estado=en_espera&contenido=sin_feedback')).toEqual(['JJJJJJJJJJ']);
+    expect(await list('estado=activos&q=otro')).toEqual(['GGGGGGGGGG', 'HHHHHHHHHH']);
+
+    for (const [estado, contenido, q] of [
+      ['activos', 'cualquiera', ''],
+      ['pendiente', 'sin_multimedia', ''],
+      ['publicado', 'sin_feedback', 'otro'],
+    ]) {
+      const { chips } = (await app.inject({ url: `${UI}/counts?estado=${estado}&contenido=${contenido}&q=${q}` })).json();
+      for (const [value, n] of Object.entries(chips.estado)) {
+        expect(await list(`estado=${value}&contenido=${contenido}&q=${q}`)).toHaveLength(n as number);
+      }
+      for (const [value, n] of Object.entries(chips.contenido)) {
+        expect(await list(`estado=${estado}&contenido=${value}&q=${q}`)).toHaveLength(n as number);
+      }
     }
-    expect(counts.filters.todos).toBe(2);
+  });
+
+  it('still accepts the old ?filter= values, mapped to the new combinations', async () => {
     repo.seed({ asin: 'HHHHHHHHHH', estado: 'listo' });
-    const pending = (await app.inject({ url: `${UI}/products?filter=pendientes` })).json();
-    expect(pending.map((p: { asin: string }) => p.asin).sort()).toEqual([ASIN, 'GGGGGGGGGG'].sort());
-    expect((await app.inject({ url: `${UI}/counts` })).json().filters.pendientes).toBe(2);
-    const legacy = (await app.inject({ url: `${UI}/products?filter=faltan_fotos` })).json();
-    const current = (await app.inject({ url: `${UI}/products?filter=falta_multimedia` })).json();
-    expect(legacy).toEqual(current);
-    expect((await app.inject({ url: `${UI}/products?filter=nope` })).statusCode).toBe(400);
-    expect((await app.inject({ url: `${UI}/counts?q=otro` })).json().filters.todos).toBe(1);
+    const list = async (query: string) => (await app.inject({ url: `${UI}/products?${query}` })).json();
+    for (const [legacy, current] of [
+      ['todos', ''],
+      ['pendientes', 'estado=pendiente'],
+      ['falta_multimedia', 'contenido=sin_multimedia'],
+      ['faltan_fotos', 'contenido=sin_multimedia'],
+      ['falta_feedback', 'contenido=sin_feedback'],
+      ['casi_listos', 'estado=pendiente&contenido=completo'],
+      ['listos', 'estado=listo'],
+      ['resena_generada', 'estado=resena_generada'],
+      ['en_espera', 'estado=en_espera'],
+    ]) {
+      expect(await list(`filter=${legacy}`)).toEqual(await list(current));
+    }
+  });
+
+  it('rejects unknown filter values', async () => {
+    for (const query of ['filter=nope', 'estado=nope', 'contenido=nope']) {
+      expect((await app.inject({ url: `${UI}/products?${query}` })).statusCode).toBe(400);
+      expect((await app.inject({ url: `${UI}/counts?${query}` })).statusCode).toBe(400);
+    }
   });
 
   it('uploads multiple photos, rejects bad ones per file, and replaces the video', async () => {
