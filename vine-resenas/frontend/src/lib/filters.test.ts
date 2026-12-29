@@ -36,7 +36,7 @@ describe('multimedia badge', () => {
 describe('FILTER_CHIPS', () => {
   it('lists the tabs in order, with the multimedia tabs', () => {
     expect(FILTER_CHIPS.map((c) => c.value)).toEqual([
-      'todos', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera',
+      'todos', 'pendientes', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera',
     ]);
     expect(FILTER_CHIPS.find((c) => c.value === 'falta_multimedia')?.label).toBe('Falta multimedia');
   });

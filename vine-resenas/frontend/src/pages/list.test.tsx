@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.mocked(api.getProducts).mockResolvedValue([summary()]);
   vi.mocked(api.getCounts).mockResolvedValue({
     pendiente: 1, listo: 0, en_espera: 3, resena_generada: 0, publicado: 0, pendientes: 1, total: 4,
-    filters: { todos: 12, falta_multimedia: 2, falta_feedback: 4, casi_listos: 5, listos: 0, resena_generada: 1, en_espera: 3 },
+    filters: { todos: 12, pendientes: 7, falta_multimedia: 2, falta_feedback: 4, casi_listos: 5, listos: 0, resena_generada: 1, en_espera: 3 },
   });
 });
 
@@ -71,7 +71,7 @@ describe('list tabs live in the URL', () => {
 
   it('clicking a tab updates the URL, keeping the search; Todos clears it', async () => {
     renderAt('/?q=cable');
-    await userEvent.click(screen.getByRole('tab', { name: 'Listos' }));
+    await userEvent.click(screen.getByRole('tab', { name: /^Listos/ }));
     expect(screen.getByTestId('where')).toHaveTextContent('/?q=cable&filtro=listos');
     await userEvent.click(screen.getByRole('tab', { name: /^Todos/ }));
     expect(screen.getByTestId('where')).toHaveTextContent('/?q=cable');
@@ -82,6 +82,7 @@ describe('tab counts and the multimedia tabs', () => {
   it('every tab shows its own count and the old "pendientes" summary is gone', async () => {
     renderAt('/');
     expect(await screen.findByRole('tab', { name: 'Todos (12)' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Pendientes (7)' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Falta multimedia (2)' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Falta feedback (4)' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Con feedback y multimedia (5)' })).toBeInTheDocument();
@@ -100,6 +101,15 @@ describe('tab counts and the multimedia tabs', () => {
     renderAt('/?filtro=casi_listos');
     await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=casi_listos'));
     expect(screen.getByRole('tab', { name: /Con feedback y multimedia/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the Pendientes tab updates the URL, queries the backend and has its own empty state', async () => {
+    vi.mocked(api.getProducts).mockResolvedValue([]);
+    renderAt('/');
+    await userEvent.click(screen.getByRole('tab', { name: /^Pendientes/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/?filtro=pendientes');
+    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=pendientes'));
+    expect(await screen.findByText('No hay productos pendientes.')).toBeInTheDocument();
   });
 
   it('the legacy ?filtro=faltan_fotos bookmark selects Falta multimedia', async () => {
