@@ -227,6 +227,15 @@
       "icon": "<path d=\"M5 11l1.6-4.6A2 2 0 0 1 8.5 5h7a2 2 0 0 1 1.9 1.4L19 11\"/><path d=\"M3 17v-4a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v4z\"/><path d=\"M5.5 17v2M18.5 17v2M7 14h.01M17 14h.01\" stroke-linecap=\"round\"/>"
     },
     {
+      "id": "radioaficionado",
+      "name": "Radioaficionado",
+      "path": "/radioaficionado/",
+      "devUrl": "http://localhost:5198/radioaficionado/",
+      "color": "#0e7490",
+      "roles": ["admin", "radioaficionado_admin", "radioaficionado_invitado"],
+      "icon": "<path d=\"M12 12v9M9 21h6\" stroke-linecap=\"round\"/><circle cx=\"12\" cy=\"9\" r=\"2\"/><path d=\"M8 13a5.7 5.7 0 0 1 0-8M16 5a5.7 5.7 0 0 1 0 8M5 16a9.9 9.9 0 0 1 0-14M19 2a9.9 9.9 0 0 1 0 14\" stroke-linecap=\"round\"/>"
+    },
+    {
       "id": "simuladores",
       "name": "Simuladores",
       "path": "/simuladores/",

@@ -1,0 +1,23 @@
+services:
+  radioaficionado-db:
+    image: postgres:15
+    container_name: radioaficionado-db-local
+    ports:
+      - "5450:5432"
+    environment:
+      POSTGRES_DB: radioaficionado
+      POSTGRES_USER: radioaficionado
+      POSTGRES_PASSWORD: radioaficionado123
+    volumes:
+      - radioaficionado_local_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U radioaficionado -d radioaficionado"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  radioaficionado_local_data:

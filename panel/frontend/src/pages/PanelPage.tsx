@@ -33,6 +33,8 @@ const ROLE_LABEL: Record<string, string> = {
   manuales_invitado: 'Invitado Manuales',
   coches_admin: 'Admin Coches',
   coches_invitado: 'Invitado Coches',
+  radioaficionado_admin: 'Admin Radioaficionado',
+  radioaficionado_invitado: 'Invitado Radioaficionado',
 };
 const ROLE_COLOR: Record<string, string> = {
   admin: '#0071e3',
@@ -57,6 +59,8 @@ const ROLE_COLOR: Record<string, string> = {
   manuales_invitado: '#7fc8c0',
   coches_admin: '#3b5b8c',
   coches_invitado: '#9db2d3',
+  radioaficionado_admin: '#0e7490',
+  radioaficionado_invitado: '#86bfcd',
 };
 
 // Con más badges de estos el resto se resume en un chip "+N" para que todas las filas midan lo mismo.
