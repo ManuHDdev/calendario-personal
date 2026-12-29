@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FILTER_CHIPS, badgesFor, buildListQuery } from './filters';
+import { CONTENIDO_CHIPS, ESTADO_CHIPS, badgesFor, buildListQuery, emptyMessage } from './filters';
 import { canRead, canWrite } from './roles';
 import type { ProductSummary } from '../types';
 
@@ -16,14 +16,25 @@ const base: ProductSummary = {
 };
 
 describe('buildListQuery', () => {
-  it('is empty for todos without search', () => {
-    expect(buildListQuery({ filter: 'todos', q: '  ' })).toBe('');
+  it('is empty for the default selection without search', () => {
+    expect(buildListQuery({ estado: 'activos', contenido: 'cualquiera' }, '  ')).toBe('');
   });
-  it('adds filter and trimmed search', () => {
-    expect(buildListQuery({ filter: 'falta_multimedia', q: ' cable ' })).toBe('?filter=falta_multimedia&q=cable');
+  it('adds both rows and the trimmed search', () => {
+    expect(buildListQuery({ estado: 'publicado', contenido: 'sin_multimedia' }, ' cable ')).toBe(
+      '?estado=publicado&contenido=sin_multimedia&q=cable',
+    );
   });
-  it('archive uses estado=publicado and ignores the chip filter', () => {
-    expect(buildListQuery({ filter: 'listos', q: '', archive: true })).toBe('?estado=publicado');
+});
+
+describe('emptyMessage', () => {
+  it('describes the combination and the search', () => {
+    expect(emptyMessage({ estado: 'activos', contenido: 'cualquiera' }, '')).toBe('No hay productos activos.');
+    expect(emptyMessage({ estado: 'pendiente', contenido: 'sin_multimedia' }, ' cable ')).toBe(
+      'No hay productos pendientes sin fotos ni vídeo que coincidan con «cable».',
+    );
+    expect(emptyMessage({ estado: 'resena_generada', contenido: 'completo' }, '')).toBe(
+      'No hay productos con reseña generada con feedback, estrellas y fotos o vídeo.',
+    );
   });
 });
 
@@ -33,12 +44,10 @@ describe('multimedia badge', () => {
   });
 });
 
-describe('FILTER_CHIPS', () => {
-  it('lists the tabs in order, with the multimedia tabs', () => {
-    expect(FILTER_CHIPS.map((c) => c.value)).toEqual([
-      'todos', 'pendientes', 'falta_multimedia', 'falta_feedback', 'casi_listos', 'listos', 'resena_generada', 'en_espera',
-    ]);
-    expect(FILTER_CHIPS.find((c) => c.value === 'falta_multimedia')?.label).toBe('Falta multimedia');
+describe('filter rows', () => {
+  it('lists the chips of each row in order', () => {
+    expect(ESTADO_CHIPS.map((c) => c.label)).toEqual(['Activos', 'Pendiente', 'Listo', 'Reseña generada', 'En espera', 'Publicado']);
+    expect(CONTENIDO_CHIPS.map((c) => c.label)).toEqual(['Cualquiera', 'Sin multimedia', 'Sin feedback o estrellas', 'Completo']);
   });
 });
 

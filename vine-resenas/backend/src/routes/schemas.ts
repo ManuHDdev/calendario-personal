@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ESTADOS } from '../domain/types';
-import { UI_FILTERS, normalizeFilter } from '../domain/listFilter';
+import { CONTENIDO_FILTERS, ESTADO_FILTERS, LEGACY_FILTER_NAMES } from '../domain/listFilter';
 import { isValidAsin } from '../domain/validation';
 import { DEFAULT_EXPIRY_DAYS, MAX_EXPIRY_DAYS, MAX_GUEST_FEEDBACK_CHARS } from '../services/guestLinkService';
 
@@ -47,13 +47,13 @@ export const resenaSchema = z.object({
   resena_extendida: z.string().min(1).max(20000),
 });
 
+/** The list and the chip counts take the same parameters; `filter` is the old single-tab one. */
 export const uiListQuerySchema = z.object({
   q: z.string().max(200).optional(),
-  filter: z.preprocess(normalizeFilter, z.enum(UI_FILTERS)).optional(),
-  estado: z.enum(ESTADOS).optional(),
+  estado: z.enum(ESTADO_FILTERS).optional(),
+  contenido: z.enum(CONTENIDO_FILTERS).optional(),
+  filter: z.enum(LEGACY_FILTER_NAMES).optional(),
 });
-
-export const uiCountsQuerySchema = z.object({ q: z.string().max(200).optional() });
 
 export const apiListQuerySchema = z.object({
   estado: z.enum(ESTADOS).optional(),

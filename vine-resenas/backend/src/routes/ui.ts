@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors';
-import { countByFilter, filterProducts } from '../domain/listFilter';
+import { countChips, filterProducts, resolveListQuery } from '../domain/listFilter';
 import { parseAsin, parseStoredFilename } from '../domain/validation';
 import { createGuestLink, linkStatus } from '../services/guestLinkService';
 import { removeMedia } from '../services/mediaService';
@@ -15,7 +15,7 @@ import {
   presentProduct,
   presentSummary,
 } from './presenters';
-import { contentPatchSchema, createGuestLinkSchema, uiCountsQuerySchema, uiListQuerySchema } from './schemas';
+import { contentPatchSchema, createGuestLinkSchema, uiListQuerySchema } from './schemas';
 import { serveMedia } from './serveMedia';
 import { processUploads } from './uploadParts';
 
@@ -24,18 +24,18 @@ export function uiRoutes(deps: AppDeps) {
   const { repo, auth } = deps;
   return async function (app: FastifyInstance): Promise<void> {
     app.get('/products', { onRequest: auth.read }, async (request) => {
-      const query = uiListQuerySchema.parse(request.query);
+      const query = resolveListQuery(uiListQuerySchema.parse(request.query));
       const all = await repo.listAll();
       return filterProducts(all, query).map((p) => presentSummary(p, UI_BASE));
     });
 
-    // `filters` = per-tab numbers computed with the list's own filter (optionally narrowed by ?q=).
+    // `chips` = per-chip numbers computed with the list's own filter, given ?q=, ?estado= and ?contenido=.
     app.get('/counts', { onRequest: auth.read }, async (request) => {
-      const { q } = uiCountsQuerySchema.parse(request.query);
+      const query = resolveListQuery(uiListQuerySchema.parse(request.query));
       const c = await repo.counts();
       const total = c.pendiente + c.listo + c.en_espera + c.resena_generada + c.publicado;
-      const filters = countByFilter(await repo.listAll(), q);
-      return { ...c, pendientes: c.pendiente, total, filters };
+      const chips = countChips(await repo.listAll(), query);
+      return { ...c, pendientes: c.pendiente, total, chips };
     });
 
     app.get('/products/:asin', { onRequest: auth.read }, async (request) => {

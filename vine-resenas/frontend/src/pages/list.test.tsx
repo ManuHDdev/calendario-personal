@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProductSummary } from '../types';
 
@@ -13,6 +13,7 @@ vi.mock('../services/api', () => ({
   getCounts: vi.fn(),
 }));
 
+import ArchiveRedirect from '../components/ArchiveRedirect';
 import ListPage from './ListPage';
 import * as api from '../services/api';
 
@@ -31,7 +32,13 @@ const summary = (over: Partial<ProductSummary> = {}): ProductSummary => ({
 
 function Where() {
   const l = useLocation();
-  return <p data-testid="where">{`${l.pathname}${l.search}`}</p>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <p data-testid="where">{`${l.pathname}${l.search}`}</p>
+      <button type="button" onClick={() => navigate(-1)}>atrás</button>
+    </>
+  );
 }
 
 const renderAt = (url: string) =>
@@ -40,6 +47,7 @@ const renderAt = (url: string) =>
       <Where />
       <Routes>
         <Route path="/" element={<ListPage />} />
+        <Route path="/publicados" element={<ArchiveRedirect />} />
         <Route path="/p/:asin" element={<p>detalle</p>} />
       </Routes>
     </MemoryRouter>,
@@ -51,83 +59,86 @@ beforeEach(() => {
   vi.mocked(api.getProducts).mockResolvedValue([summary()]);
   vi.mocked(api.getCounts).mockResolvedValue({
     pendiente: 1, listo: 0, en_espera: 3, resena_generada: 0, publicado: 0, pendientes: 1, total: 4,
-    filters: { todos: 12, pendientes: 7, falta_multimedia: 2, falta_feedback: 4, casi_listos: 5, listos: 0, resena_generada: 1, en_espera: 3 },
+    chips: {
+      estado: { activos: 12, pendiente: 7, listo: 0, resena_generada: 1, en_espera: 3, publicado: 9 },
+      contenido: { cualquiera: 12, sin_multimedia: 2, sin_feedback: 4, completo: 5 },
+    },
   });
 });
 
-describe('list tabs live in the URL', () => {
-  it('reads the active tab from ?filtro= and queries the backend with it', async () => {
-    renderAt('/?filtro=en_espera');
-    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=en_espera'));
-    expect(screen.getByRole('tab', { name: /En espera/ })).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByRole('tab', { name: 'En espera (3)' })).toBeInTheDocument();
-  });
+const row = (name: 'Estado' | 'Contenido') => within(screen.getByRole('group', { name }));
+const chip = (name: 'Estado' | 'Contenido', label: RegExp) => row(name).getByRole('button', { name: label });
+const where = () => screen.getByTestId('where').textContent;
 
-  it('an unknown value falls back to Todos', async () => {
-    renderAt('/?filtro=basura');
+describe('combined filters live in the URL', () => {
+  it('defaults to Activos / Cualquiera', async () => {
+    renderAt('/');
     await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith(''));
-    expect(screen.getByRole('tab', { name: /^Todos/ })).toHaveAttribute('aria-selected', 'true');
+    expect(chip('Estado', /^Activos/)).toHaveAttribute('aria-pressed', 'true');
+    expect(chip('Contenido', /^Cualquiera/)).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('clicking a tab updates the URL, keeping the search; Todos clears it', async () => {
+  it('restores a combination from the URL and asks the list and the counts for it', async () => {
+    renderAt('/?estado=publicado&contenido=sin_multimedia&q=cable');
+    const query = '?estado=publicado&contenido=sin_multimedia&q=cable';
+    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith(query));
+    expect(api.getCounts).toHaveBeenCalledWith(query);
+    expect(chip('Estado', /^Publicado/)).toHaveAttribute('aria-pressed', 'true');
+    expect(chip('Contenido', /^Sin multimedia/)).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('crosses both rows, keeping the search, and Back returns to the previous combination', async () => {
     renderAt('/?q=cable');
-    await userEvent.click(screen.getByRole('tab', { name: /^Listos/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/?q=cable&filtro=listos');
-    await userEvent.click(screen.getByRole('tab', { name: /^Todos/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/?q=cable');
+    await userEvent.click(chip('Estado', /^Pendiente/));
+    await userEvent.click(chip('Contenido', /^Completo/));
+    expect(where()).toBe('/?q=cable&estado=pendiente&contenido=completo');
+    await waitFor(() => expect(api.getProducts).toHaveBeenLastCalledWith('?estado=pendiente&contenido=completo&q=cable'));
+
+    await userEvent.click(screen.getByRole('button', { name: 'atrás' }));
+    expect(where()).toBe('/?q=cable&estado=pendiente');
+    expect(chip('Contenido', /^Cualquiera/)).toHaveAttribute('aria-pressed', 'true');
+
+    await userEvent.click(chip('Estado', /^Activos/));
+    expect(where()).toBe('/?q=cable');
+  });
+
+  it('every chip shows its own count', async () => {
+    renderAt('/');
+    expect(await row('Estado').findByRole('button', { name: 'Activos (12)' })).toBeInTheDocument();
+    for (const name of ['Pendiente (7)', 'Listo (0)', 'Reseña generada (1)', 'En espera (3)', 'Publicado (9)']) {
+      expect(row('Estado').getByRole('button', { name })).toBeInTheDocument();
+    }
+    for (const name of ['Cualquiera (12)', 'Sin multimedia (2)', 'Sin feedback o estrellas (4)', 'Completo (5)']) {
+      expect(row('Contenido').getByRole('button', { name })).toBeInTheDocument();
+    }
+  });
+
+  it('shows an empty state for the combination', async () => {
+    vi.mocked(api.getProducts).mockResolvedValue([]);
+    renderAt('/?estado=listo&contenido=sin_feedback');
+    expect(await screen.findByText('No hay productos listos sin feedback o sin estrellas.')).toBeInTheDocument();
   });
 });
 
-describe('tab counts and the multimedia tabs', () => {
-  it('every tab shows its own count and the old "pendientes" summary is gone', async () => {
-    renderAt('/');
-    expect(await screen.findByRole('tab', { name: 'Todos (12)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Pendientes (7)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Falta multimedia (2)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Falta feedback (4)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Con feedback y multimedia (5)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Listos (0)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'Reseña generada (1)' })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: 'En espera (3)' })).toBeInTheDocument();
-    expect(screen.queryByText(/\d+ pendientes?/)).not.toBeInTheDocument();
+describe('old URLs', () => {
+  it('rewrites a ?filtro= bookmark in place', async () => {
+    renderAt('/?filtro=casi_listos&q=cable');
+    await waitFor(() => expect(where()).toBe('/?q=cable&estado=pendiente&contenido=completo'));
+    expect(api.getProducts).toHaveBeenCalledWith('?estado=pendiente&contenido=completo&q=cable');
+    expect(api.getProducts).not.toHaveBeenCalledWith('?q=cable');
   });
 
-  it('counts follow the search text', async () => {
-    renderAt('/?q=cable');
-    await waitFor(() => expect(api.getCounts).toHaveBeenCalledWith('cable'));
-  });
-
-  it('the new tab queries the backend with casi_listos', async () => {
-    renderAt('/?filtro=casi_listos');
-    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=casi_listos'));
-    expect(screen.getByRole('tab', { name: /Con feedback y multimedia/ })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('the Pendientes tab updates the URL, queries the backend and has its own empty state', async () => {
-    vi.mocked(api.getProducts).mockResolvedValue([]);
-    renderAt('/');
-    await userEvent.click(screen.getByRole('tab', { name: /^Pendientes/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/?filtro=pendientes');
-    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=pendientes'));
-    expect(await screen.findByText('No hay productos pendientes.')).toBeInTheDocument();
-  });
-
-  it('the legacy ?filtro=faltan_fotos bookmark selects Falta multimedia', async () => {
-    renderAt('/?filtro=faltan_fotos');
-    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?filter=falta_multimedia'));
-    expect(screen.getByRole('tab', { name: /Falta multimedia/ })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('shows a tab-specific empty state', async () => {
-    vi.mocked(api.getProducts).mockResolvedValue([]);
-    renderAt('/?filtro=casi_listos');
-    expect(await screen.findByText(/No hay productos con feedback y multimedia/)).toBeInTheDocument();
+  it('sends /publicados to the Publicado state', async () => {
+    renderAt('/publicados');
+    await waitFor(() => expect(api.getProducts).toHaveBeenCalledWith('?estado=publicado'));
+    expect(where()).toBe('/?estado=publicado');
+    expect(chip('Estado', /^Publicado/)).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
 describe('ASIN link in the list', () => {
   it('opens amazon.es in a new tab and does not navigate to the detail', async () => {
-    renderAt('/?filtro=listos');
+    renderAt('/?estado=listo');
     const link = await screen.findByRole('link', { name: 'B0FQBYHJ17' });
     expect(link).toHaveAttribute('href', 'https://www.amazon.es/dp/B0FQBYHJ17');
     expect(link).toHaveAttribute('target', '_blank');
@@ -136,11 +147,11 @@ describe('ASIN link in the list', () => {
     link.addEventListener('click', (e) => e.preventDefault());
     await userEvent.click(link);
     expect(screen.queryByText('detalle')).toBeNull();
-    expect(screen.getByTestId('where')).toHaveTextContent('/?filtro=listos');
+    expect(screen.getByTestId('where')).toHaveTextContent('/?estado=listo');
   });
 
   it('clicking the card still opens the detail', async () => {
-    renderAt('/?filtro=listos');
+    renderAt('/?estado=listo');
     await userEvent.click(await screen.findByRole('link', { name: 'Cable' }));
     expect(await screen.findByText('detalle')).toBeInTheDocument();
   });

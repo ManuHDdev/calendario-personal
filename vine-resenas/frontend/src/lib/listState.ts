@@ -1,35 +1,60 @@
-import type { UiFilter } from '../types';
+import type { ContenidoFilter, EstadoFilter, Selection } from '../types';
 
-/** URL query parameter holding the active tab of the list: `/vine-resenas/?filtro=listos`. */
-export const FILTRO_PARAM = 'filtro';
+/**
+ * URL query parameters of the list: `/vine-resenas/?estado=pendiente&contenido=completo&q=cable`.
+ * The API takes the same names.
+ */
+export const ESTADO_PARAM = 'estado';
+export const CONTENIDO_PARAM = 'contenido';
 export const SEARCH_PARAM = 'q';
+/** Single-tab parameter of older URLs, only read to keep bookmarks working. */
+export const LEGACY_PARAM = 'filtro';
 
-const FILTROS: readonly UiFilter[] = [
-  'todos',
-  'pendientes',
-  'falta_multimedia',
-  'falta_feedback',
-  'casi_listos',
-  'listos',
-  'resena_generada',
-  'en_espera',
-];
+const ESTADOS: readonly EstadoFilter[] = ['activos', 'pendiente', 'listo', 'resena_generada', 'en_espera', 'publicado'];
+const CONTENIDOS: readonly ContenidoFilter[] = ['cualquiera', 'sin_multimedia', 'sin_feedback', 'completo'];
 
-/** Old URL values that keep working (bookmarks): `faltan_fotos` became `falta_multimedia`. */
-const FILTRO_ALIASES: Record<string, UiFilter> = { faltan_fotos: 'falta_multimedia' };
+const DEFAULT_SELECTION: Selection = { estado: 'activos', contenido: 'cualquiera' };
 
-/** Unknown / missing value falls back to Todos. */
-export function parseFiltro(raw: string | null): UiFilter {
-  if (raw !== null && raw in FILTRO_ALIASES) return FILTRO_ALIASES[raw];
-  return FILTROS.find((f) => f === raw) ?? 'todos';
+/** Every old `?filtro=` value, mapped to the combination that replaced it. */
+const LEGACY_FILTROS: Record<string, Partial<Selection>> = {
+  todos: {},
+  pendientes: { estado: 'pendiente' },
+  falta_multimedia: { contenido: 'sin_multimedia' },
+  faltan_fotos: { contenido: 'sin_multimedia' },
+  falta_feedback: { contenido: 'sin_feedback' },
+  casi_listos: { estado: 'pendiente', contenido: 'completo' },
+  listos: { estado: 'listo' },
+  resena_generada: { estado: 'resena_generada' },
+  en_espera: { estado: 'en_espera' },
+};
+
+/** Unknown / missing values fall back to the default of their row; the current parameters win over `filtro`. */
+export function parseSelection(params: URLSearchParams): Selection {
+  const filtro = params.get(LEGACY_PARAM) ?? '';
+  const legacy = Object.prototype.hasOwnProperty.call(LEGACY_FILTROS, filtro) ? LEGACY_FILTROS[filtro] : {};
+  return {
+    estado: ESTADOS.find((e) => e === params.get(ESTADO_PARAM)) ?? legacy.estado ?? DEFAULT_SELECTION.estado,
+    contenido:
+      CONTENIDOS.find((c) => c === params.get(CONTENIDO_PARAM)) ?? legacy.contenido ?? DEFAULT_SELECTION.contenido,
+  };
 }
 
-/** Next query string for a tab change; Todos is the default and stays out of the URL. Keeps the search. */
-export function withFiltro(params: URLSearchParams, filtro: UiFilter): URLSearchParams {
+/** Next query string for a chip change; defaults stay out of the URL. Keeps the search. */
+export function withSelection(params: URLSearchParams, { estado, contenido }: Selection): URLSearchParams {
   const next = new URLSearchParams(params);
-  if (filtro === 'todos') next.delete(FILTRO_PARAM);
-  else next.set(FILTRO_PARAM, filtro);
+  next.delete(LEGACY_PARAM);
+  if (estado === DEFAULT_SELECTION.estado) next.delete(ESTADO_PARAM);
+  else next.set(ESTADO_PARAM, estado);
+  if (contenido === DEFAULT_SELECTION.contenido) next.delete(CONTENIDO_PARAM);
+  else next.set(CONTENIDO_PARAM, contenido);
   return next;
+}
+
+/** `/publicados` used to be its own screen; it is now the Publicado state of the list. */
+export function archiveTarget(search: string): string {
+  const params = new URLSearchParams(search);
+  const next = withSelection(params, { ...parseSelection(params), estado: 'publicado' });
+  return `/?${next.toString()}`;
 }
 
 /** Only same-app absolute paths are valid return targets (the value comes from router state). */
