@@ -31,7 +31,10 @@ export async function buildApp(deps: AppDeps, options: BuildOptions = {}): Promi
           },
         }
       : false,
-    trustProxy: true,
+    // Acotado a hops privados: request.ip real sin fiarse de un X-Forwarded-For
+    // externo falsificado (clave para los rate-limits por IP del enlace de
+    // invitado). Mismo valor que coches/manuales.
+    trustProxy: 'loopback, linklocal, uniquelocal',
     // A 1 GB video on a slow mobile uplink takes many minutes. Never cut the socket or the
     // request on a wall-clock budget (nginx already bounds inactivity with client_body_timeout).
     connectionTimeout: 0,

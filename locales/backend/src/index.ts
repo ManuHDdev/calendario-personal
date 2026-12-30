@@ -19,7 +19,9 @@ const isProd = process.env.NODE_ENV === 'production';
 // En producción se loguea todo, como en `pisos`. En desarrollo se baja a
 // `warn` en vez de apagarlo del todo: los dos avisos de arranque de esta app
 // (padrón vacío, motor mal configurado) son justo los que no puedes no ver.
-const app = Fastify({ logger: isProd ? true : { level: 'warn' }, trustProxy: true });
+// trustProxy acotado a hops privados: request.ip real sin fiarse de un
+// X-Forwarded-For externo falsificado. Mismo valor que coches/manuales.
+const app = Fastify({ logger: isProd ? true : { level: 'warn' }, trustProxy: 'loopback, linklocal, uniquelocal' });
 
 registrarParserJsonToleranteAVacio(app);
 

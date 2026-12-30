@@ -4,7 +4,9 @@ import { searchRoutes } from './routes/search';
 import { savedSearchesRoutes } from './routes/searches';
 
 const isProd = process.env.NODE_ENV === 'production';
-const app = Fastify({ logger: isProd, trustProxy: true });
+// trustProxy acotado a hops privados: request.ip real sin fiarse de un
+// X-Forwarded-For externo falsificado. Mismo valor que coches/manuales.
+const app = Fastify({ logger: isProd, trustProxy: 'loopback, linklocal, uniquelocal' });
 
 async function bootstrap() {
   const defaultOrigins = ['https://elbunkerdelingeniero.duckdns.org', 'http://localhost:5183'];

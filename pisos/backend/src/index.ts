@@ -8,7 +8,9 @@ import { notificacionesActivas } from './telegram/notificador';
 import { registrarParserJsonToleranteAVacio } from './jsonBody';
 
 const isProd = process.env.NODE_ENV === 'production';
-const app = Fastify({ logger: isProd, trustProxy: true });
+// trustProxy acotado a hops privados: request.ip real sin fiarse de un
+// X-Forwarded-For externo falsificado. Mismo valor que coches/manuales.
+const app = Fastify({ logger: isProd, trustProxy: 'loopback, linklocal, uniquelocal' });
 
 // Un `Content-Type: application/json` sin cuerpo (p. ej. el botón "Buscar
 // ahora", que hace POST sin body) no debe ser un 400 automático.
