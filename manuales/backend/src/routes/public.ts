@@ -195,12 +195,24 @@ const FORMAT_HINT: Record<FontRow['format'], string> = {
   woff2: 'woff2',
 };
 
-/** One @font-face per uploaded face. Family names are restricted to [letters digits space - _] on upload. */
+const FONT_FAMILY_DISALLOWED = /[^A-Za-z0-9 _-]/g;
+
+/**
+ * Family names are restricted to [letters digits space - _] on upload. We strip
+ * anything outside that set here too, so the generated public CSS can never be
+ * injected (a stray `"` or `}` in a family name) regardless of what is stored.
+ */
+export function sanitizeFontFamily(family: string): string {
+  const cleaned = family.replace(FONT_FAMILY_DISALLOWED, '').trim().slice(0, 100);
+  return cleaned.length > 0 ? cleaned : 'Font';
+}
+
+/** One @font-face per uploaded face. weight/style/format are DB-constrained enums; family is sanitized. */
 export function buildFontCss(fonts: FontRow[]): string {
   return fonts
     .map(
       (f) =>
-        `@font-face {\n  font-family: "${f.family}";\n  src: url("${API_PREFIX}/fonts/${f.id}") format("${FORMAT_HINT[f.format]}");\n` +
+        `@font-face {\n  font-family: "${sanitizeFontFamily(f.family)}";\n  src: url("${API_PREFIX}/fonts/${f.id}") format("${FORMAT_HINT[f.format]}");\n` +
         `  font-weight: ${f.weight};\n  font-style: ${f.style};\n  font-display: swap;\n}\n`,
     )
     .join('\n');
