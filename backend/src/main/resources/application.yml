@@ -5,7 +5,10 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/calendario}
     username: ${SPRING_DATASOURCE_USERNAME:calendariodb}
-    password: ${SPRING_DATASOURCE_PASSWORD:calendariodb123}
+    # Sin el secreto real en el repo: en producción lo inyecta el compose
+    # (SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD}); el default solo sirve
+    # para arranques locales y es un placeholder, nunca una contraseña real.
+    password: ${SPRING_DATASOURCE_PASSWORD:changeme-local-only}
     driver-class-name: org.postgresql.Driver
 
   jpa:
@@ -29,10 +32,15 @@ spring:
 server:
   port: ${SERVER_PORT:8081}
 
+# springdoc/Swagger: DESACTIVADO por defecto (producción). Expone el mapa
+# completo de la API, así que nunca debe estar accesible en producción. Se
+# habilita solo en el perfil dev (application-dev.yml).
 springdoc:
   api-docs:
+    enabled: false
     path: /v3/api-docs
   swagger-ui:
+    enabled: false
     path: /swagger-ui.html
 
 app:

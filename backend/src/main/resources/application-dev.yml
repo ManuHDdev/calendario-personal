@@ -5,3 +5,10 @@ spring:
     show-sql: true
     hibernate:
       ddl-auto: update
+
+# En desarrollo sí queremos Swagger UI para probar la API.
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
