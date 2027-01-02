@@ -202,17 +202,26 @@ jobs:
     steps:
       - name: Extraer clave Jira del nombre de rama
         id: jira
+        # El mensaje de commit es dato no fiable: se pasa por env (nunca se
+        # interpola en el texto del script) para que no pueda inyectar comandos
+        # en el runner (que tiene VPS_SSH_KEY, GITHUB_TOKEN y el token de Jira).
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
-          ISSUE_KEY=$(echo '${{ github.event.head_commit.message }}' | grep -oP 'CAL-\d+' | head -1)
-          echo "issue_key=$ISSUE_KEY" >> $GITHUB_OUTPUT
+          ISSUE_KEY=$(printf '%s' "$COMMIT_MSG" | grep -oP 'CAL-\d+' | head -1)
+          echo "issue_key=$ISSUE_KEY" >> "$GITHUB_OUTPUT"
           echo "Detectado: $ISSUE_KEY"
 
       - name: Transicionar a Listo en Jira
         if: steps.jira.outputs.issue_key != ''
+        env:
+          JIRA_USER_EMAIL: ${{ secrets.JIRA_USER_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          ISSUE_KEY: ${{ steps.jira.outputs.issue_key }}
         run: |
           curl -s -o /dev/null -w "%{http_code}" \
             -X POST \
-            -H "Authorization: Basic $(echo -n '${{ secrets.JIRA_USER_EMAIL }}:${{ secrets.JIRA_API_TOKEN }}' | base64)" \
+            -H "Authorization: Basic $(printf '%s' "$JIRA_USER_EMAIL:$JIRA_API_TOKEN" | base64)" \
             -H "Content-Type: application/json" \
             -d '{"transition":{"id":"31"}}' \
-            "https://manuhddev.atlassian.net/rest/api/3/issue/${{ steps.jira.outputs.issue_key }}/transitions"
+            "https://manuhddev.atlassian.net/rest/api/3/issue/$ISSUE_KEY/transitions"

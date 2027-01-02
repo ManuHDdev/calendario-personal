@@ -8,6 +8,7 @@
   "resetPasswordAllowed": false,
   "editUsernameAllowed": false,
   "bruteForceProtected": true,
+  "passwordPolicy": "length(10) and notUsername and passwordHistory(3)",
   "accessTokenLifespan": 300,
   "roles": {
     "realm": [
@@ -234,7 +235,6 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "protocol": "openid-connect",
-      "secret": "calendario-backend-secret",
       "defaultClientScopes": [
         "web-origins",
         "acr",
@@ -261,8 +261,8 @@
       "credentials": [
         {
           "type": "password",
-          "value": "C4l3nd@r!0-VPS-2024",
-          "temporary": false
+          "value": "CHANGE_ME_ON_FIRST_IMPORT",
+          "temporary": true
         }
       ],
       "realmRoles": [

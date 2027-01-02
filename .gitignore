@@ -33,3 +33,6 @@ manuales/backend/data/
 Thumbs.db
 
 creds.txt
+
+# Informes de auditoría de seguridad (contienen hallazgos sensibles)
+security-audit/

@@ -9,10 +9,12 @@ import { seedLegacyImages } from './services/imageService';
 import { ensureSchema } from './db/ensureSchema';
 
 const isProd = process.env.NODE_ENV === 'production';
-// trustProxy: necesario para que request.ip refleje al visitante real (dos saltos de
-// nginx delante) en vez de la IP interna del contenedor paraisos-frontend — usado por
-// el limitador por IP de /route-distance.
-const app = Fastify({ logger: isProd, trustProxy: true });
+// trustProxy acotado a hops privados (loopback/link-local/unique-local, que
+// cubre la red Docker): request.ip refleja al visitante real a través de los
+// saltos de nginx, pero NO se fía de un X-Forwarded-For falsificado por un
+// cliente externo (con `true` se tomaba el primer hop = atacante, saltándose el
+// limitador por IP de /route-distance). Mismo valor que coches/manuales.
+const app = Fastify({ logger: isProd, trustProxy: 'loopback, linklocal, uniquelocal' });
 
 const MB = 1024 * 1024;
 

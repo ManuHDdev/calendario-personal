@@ -12,5 +12,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/node_modules ./node_modules
 COPY package*.json ./
 
+# Ejecutar como usuario no-root (el usuario 'node' ya existe en la imagen base).
+USER node
 EXPOSE 3010
 CMD ["node", "dist/index.js"]
